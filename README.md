@@ -6,13 +6,13 @@ The examples will use a fictional e-commerce system, with synthetic customers, p
 
 ## Status
 
-The repository now includes local database containers. Schemas, data generation, benchmarks, API, and dashboard are still planned.
+The repository includes local database containers and versioned enterprise schema migrations. Data generation, benchmarks, API, and dashboard are still planned.
 
 ## Planned direction
 
 Oracle Database Free, PostgreSQL, and MySQL run locally with Docker Compose. Python will handle benchmark orchestration and the planned FastAPI service; the planned dashboard will use React and TypeScript. Container image versions are pinned in [compose.yaml](compose.yaml).
 
-Experiments are expected to compare equivalent results and record the conditions behind each measurement: data size and seed, database version, configuration, hardware limits, repetitions, and cache state. The project will report measured results with their limitations rather than treating one run as a universal answer.
+The schema models customers, products, suppliers, inventory, orders, payments, shipments, transaction history, and audit events. Migrations create database-specific tables and constraints for PostgreSQL, MySQL, and Oracle. Experiments are expected to compare equivalent results and record measurement conditions such as data size and seed, database version, configuration, hardware limits, repetitions, and cache state.
 
 ## Start the databases
 
@@ -35,6 +35,17 @@ docker compose exec oracle healthcheck.sh FREEPDB1
 ```
 
 The MySQL command prompts for the password set in `.env`. PostgreSQL and Oracle health checks verify that their database services are ready. These containers are for local development; do not expose them to a public network or reuse the sample credentials.
+
+## Apply the schema
+
+The Oracle schema uses the `SQL_LAB` application user configured in `.env`. Apply the versioned migrations after starting the databases:
+
+```powershell
+python scripts/migrate.py
+python -m unittest discover -s tests
+```
+
+The migration runner skips versions already recorded in each database. The integration tests check that all expected tables exist, that invalid rows are rejected by key constraints, and that running migrations again leaves the schema unchanged.
 
 ## License
 
