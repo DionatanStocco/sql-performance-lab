@@ -1,32 +1,188 @@
 # SQL Performance Lab
 
+[![Python](https://img.shields.io/badge/Python-3.x-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17.12-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![MySQL](https://img.shields.io/badge/MySQL-8.4.8-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
+[![Oracle Database Free](https://img.shields.io/badge/Oracle-Database%20Free-F80000?logo=oracle&logoColor=white)](https://www.oracle.com/database/free/)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 Two SQL queries can return the same answer and have very different costs. I’m building this project to investigate that gap: create a realistic workload, inspect what the database does, try a change, and measure whether it helped.
 
 The examples will use a fictional e-commerce system, with synthetic customers, products, orders, inventory, and payments. The goal is to make each experiment repeatable and explain the trade-offs, including cases where an optimization does not help.
 
-## Status
+## Table of contents
 
-The repository includes local database containers, versioned enterprise schema migrations, a seeded synthetic dataset generator, and an initial read-only benchmark CLI. The API and dashboard are still planned.
+- [Project overview](#project-overview)
+- [Implementation status](#implementation-status)
+- [Architecture](#architecture)
+- [Technology stack](#technology-stack)
+- [Core features](#core-features)
+- [Project structure](#project-structure)
+- [Experiment catalog](#experiment-catalog)
+- [Quick start](#quick-start)
+- [Benchmark methodology](#benchmark-methodology)
+- [Development roadmap](#development-roadmap)
+- [Known limitations](#known-limitations)
+- [Contributing](#contributing)
+- [License](#license)
 
-## Planned direction
+## Project overview
 
-Oracle Database Free, PostgreSQL, and MySQL run locally with Docker Compose. Python will handle benchmark orchestration and the planned FastAPI service; the planned dashboard will use React and TypeScript. Container image versions are pinned in [compose.yaml](compose.yaml).
+SQL Performance Lab is a local, reproducible environment for exploring database performance with a synthetic e-commerce workload. It currently supports PostgreSQL, MySQL, and Oracle Database Free. Python scripts generate and load seeded data, run read-only measurements, and compare a query before and after an index change.
 
-The schema models customers, products, suppliers, inventory, orders, payments, shipments, transaction history, and audit events. Migrations create database-specific tables and constraints for PostgreSQL, MySQL, and Oracle. The generator writes related synthetic records to CSV and includes a manifest with row counts and SHA-256 hashes. Experiments are expected to record measurement conditions such as data size and seed, database version, configuration, hardware limits, repetitions, and cache state.
+The repository is being developed in public, one phase at a time. Implemented tools produce JSON reports with individual timings and environment metadata; later roadmap items include execution-plan analysis, an API, and a dashboard.
 
-## Start the databases
+## Implementation status
 
-Install Docker Desktop or Docker Engine with the Compose plugin. Copy `.env.example` to `.env`, replace the sample passwords with local development passwords, then start the databases:
+| Area | Status |
+| --- | --- |
+| Docker Compose database environment | Implemented |
+| Versioned schema migrations for PostgreSQL, MySQL, and Oracle | Implemented |
+| Seeded CSV data generation and manifest | Implemented |
+| CSV loading into the local databases | Implemented |
+| Read-only benchmark CLI and JSON reports | Implemented |
+| Baseline and index experiments | Implemented |
+| Execution-plan capture, REST API, result history, and dashboard | Planned |
+
+## Architecture
+
+The diagram shows the current scripts and data flow. It excludes planned components such as the API and dashboard.
+
+```mermaid
+flowchart LR
+    Developer[Developer]
+    Compose[Docker Compose]
+    Migration[Schema migration script]
+    SchemaSQL[Versioned SQL migrations]
+    Generator[Seeded data generator]
+    Dataset[(CSV files and manifest)]
+    Loader[CSV loader]
+    Experiments[Baseline and index experiment runners]
+    Catalogs[Experiment JSON catalogs]
+    Engine[Read-only benchmark engine]
+    Drivers[Python database drivers]
+    PostgreSQL[(PostgreSQL)]
+    MySQL[(MySQL)]
+    Oracle[(Oracle Database Free)]
+    Reports[(Local JSON reports)]
+
+    Developer --> Migration
+    Migration --> SchemaSQL
+    Migration --> Compose
+    Compose --> PostgreSQL
+    Compose --> MySQL
+    Compose --> Oracle
+    Developer --> Generator
+    Generator --> Dataset
+    Dataset --> Loader
+    Loader --> Drivers
+    Experiments --> Catalogs
+    Experiments --> Engine
+    Engine --> Drivers
+    Drivers --> PostgreSQL
+    Drivers --> MySQL
+    Drivers --> Oracle
+    Engine --> Reports
+```
+
+## Technology stack
+
+- **Python** for data generation, loading, migrations orchestration, experiment execution, and reporting.
+- **PostgreSQL 17.12**, **MySQL 8.4.8**, and **Oracle Database Free 23.26.4**, run locally with [Docker Compose](compose.yaml).
+- **psycopg**, **MySQL Connector/Python**, and **python-oracledb** for Python-to-database connections. Their exact versions are pinned in [`requirements.txt`](requirements.txt).
+- **SQL** for the database-specific schemas and benchmark queries.
+- **JSON and CSV** for experiment definitions, generated datasets, manifests, and local reports.
+
+## Core features
+
+- Start three database engines with localhost-only port bindings and health checks.
+- Apply versioned schemas with keys, constraints, and indexes.
+- Generate deterministic synthetic CSV datasets from an order count and seed. The manifest records row counts and SHA-256 hashes.
+- Load a generated dataset into each local database. The loader refuses to replace populated tables unless `--replace` is explicitly supplied.
+- Run one read-only `SELECT` or read-only CTE repeatedly, with warm-ups, per-run timings, row counts, and summary statistics.
+- Run the catalogued baseline workloads and compare the selected order query with and without its composite index. The index experiment checks result equivalence and restores the index's original state.
+- Save detailed JSON reports under `results/`; this local output directory is ignored by Git.
+
+## Project structure
+
+```text
+.
+├── .editorconfig
+├── .gitignore
+├── .env.example
+├── compose.yaml
+├── LICENSE
+├── README.md
+├── requirements.txt
+├── database/
+│   └── migrations/
+│       ├── mysql/V001__enterprise_schema.sql
+│       ├── oracle/V001__enterprise_schema.sql
+│       └── postgres/V001__enterprise_schema.sql
+├── experiments/
+│   ├── baselines.json
+│   └── indexes.json
+├── scripts/
+│   ├── benchmark.py
+│   ├── generate_data.py
+│   ├── load_data.py
+│   ├── migrate.py
+│   ├── run_baselines.py
+│   └── run_index_experiment.py
+└── tests/
+    ├── test_baseline_experiments.py
+    ├── test_benchmark_engine.py
+    ├── test_data_generator.py
+    ├── test_index_experiments.py
+    └── test_schema_migrations.py
+```
+
+## Experiment catalog
+
+| ID | Workload | Current purpose |
+| --- | --- | --- |
+| `order-status-summary` | Group orders by status | Count orders and sum order value by status. |
+| `customer-order-totals` | Customer-to-order aggregation | Count orders and sum order value per customer, including customers without orders. |
+| `category-product-sales` | Three-table join and aggregation | Aggregate item quantity and net value by product category. |
+| `fulfilled-orders-by-date` | Filtered order aggregate with an index comparison | Compare the same count and sum query without and with `idx_orders_status_date`. |
+
+Definitions live in [`experiments/baselines.json`](experiments/baselines.json) and [`experiments/indexes.json`](experiments/indexes.json). The index experiment changes one local index temporarily and restores its original state when it finishes.
+
+## Quick start
+
+### Prerequisites
+
+- Git
+- Python and `pip`
+- Docker Desktop or Docker Engine with the Compose plugin
+- Enough local disk and memory for the selected database images and dataset size
+
+### 1. Clone and configure the databases
+
+```sh
+git clone https://github.com/DionatanStocco/sql-performance-lab.git
+cd sql-performance-lab
+```
+
+Create the local environment file from [`.env.example`](.env.example) and replace the sample passwords with development-only values:
 
 ```powershell
 Copy-Item .env.example .env
+```
+
+On Linux or macOS, use `cp .env.example .env`. The `.env` file is ignored by Git. Do not use these local credentials outside development.
+
+Start the database containers and wait for their health checks:
+
+```sh
 docker compose up -d --wait
 docker compose ps
 ```
 
-On Linux or macOS, use `cp .env.example .env` for the first command. Ports are bound to localhost and can be changed in `.env`. Compose stores database files in named volumes, so they survive container restarts. To remove the containers and their database data, run `docker compose down -v`.
+The default host ports are PostgreSQL `5432`, MySQL `3307`, and Oracle `1521`; they are bound to localhost and can be changed in `.env`. MySQL uses port `3307` to avoid a conflict with the usual local MySQL port. Compose stores data in named volumes, which survive container restarts. To delete the containers and their database data, run `docker compose down -v`.
 
-The default host ports are PostgreSQL `5432`, MySQL `3307`, and Oracle `1521`. MySQL uses `3307` to avoid colliding with a local MySQL service on the usual `3306` port. The `docker compose up --wait` command waits until each database health check passes. You can also run a query against PostgreSQL and MySQL:
+Optional connectivity checks:
 
 ```sh
 docker compose exec postgres psql -U sql_lab -d sql_lab -c "SELECT 1;"
@@ -34,77 +190,133 @@ docker compose exec mysql mysql -u sql_lab -p -D sql_lab -e "SELECT 1;"
 docker compose exec oracle healthcheck.sh FREEPDB1
 ```
 
-The MySQL command prompts for the password set in `.env`. PostgreSQL and Oracle health checks verify that their database services are ready. These containers are for local development; do not expose them to a public network or reuse the sample credentials.
+The MySQL command prompts for the password from `.env`. The Oracle command checks service health.
 
-## Apply the schema
+### 2. Install Python dependencies
 
-The Oracle schema uses the `SQL_LAB` application user configured in `.env`. Apply the versioned migrations after starting the databases:
+Install the pinned database drivers before running the Python scripts.
+
+**Windows PowerShell:**
 
 ```powershell
-python scripts/migrate.py
-python -m unittest discover -s tests
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
-The migration runner skips versions already recorded in each database. The integration tests check that all expected tables exist, that invalid rows are rejected by key constraints, and that running migrations again leaves the schema unchanged.
+**Linux or macOS:**
 
-## Generate a dataset
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
 
-Choose the number of orders as the workload scale. The generator derives customer, product, supplier, warehouse, and inventory counts from that number, then creates related order items, payments, shipments, transaction history, and audit rows:
+### 3. Apply the schema and run the tests
 
-    python scripts/generate_data.py --orders 10000 --seed 42
+```sh
+python scripts/migrate.py
+python -m unittest discover -s tests -v
+```
 
-The output goes to data/generated/orders-10000-seed-42/, which is ignored by Git. The directory contains one CSV per table and dataset_manifest.json with the seed, counts, Python and generator versions, and file hashes. Use the same order count, seed, generator version, and Python version to reproduce identical files; choose a different --output directory to compare two runs. The generator will not overwrite an existing output directory.
+The schema tests use the running Docker databases and the credentials in `.env`. The migration runner skips versions already applied.
 
-This phase produces CSV files; loading generated datasets into the database containers is planned for a later phase. Run the generator tests without Docker with:
+### 4. Generate and load synthetic data
 
-    python -m unittest discover -s tests -p test_data_generator.py -v
+Generate 10,000 orders with a fixed seed:
 
-The complete test suite also runs schema integration tests and therefore requires Docker containers and a configured .env.
+```sh
+python scripts/generate_data.py --orders 10000 --seed 42
+```
 
-## Run a benchmark
+The generator creates `data/generated/orders-10000-seed-42/`, including CSV files and `dataset_manifest.json`. It will not overwrite an existing output directory. To create a separate dataset, pass a new path with `--output`.
 
-Install the pinned Python database drivers in a virtual environment:
+Load the dataset into each database:
 
-    python -m venv .venv
-    .venv\Scripts\python.exe -m pip install -r requirements.txt
+```sh
+python scripts/load_data.py --database postgres --data data/generated/orders-10000-seed-42
+python scripts/load_data.py --database mysql --data data/generated/orders-10000-seed-42
+python scripts/load_data.py --database oracle --data data/generated/orders-10000-seed-42
+```
 
-On Linux or macOS, use .venv/bin/python for the second command. The benchmark CLI reads local connection settings from .env.
+The loader expects the project's benchmark tables to be empty. `--replace` deletes rows from those tables before loading; use it only when you intend to replace their data.
 
-Run a read-only smoke query against a database:
+### 5. Run an experiment
 
-    python scripts/benchmark.py --database postgres --sql "SELECT 1" --iterations 30 --warmups 5 --output results/postgres-smoke.json
-    python scripts/benchmark.py --database mysql --sql "SELECT 1" --iterations 30 --warmups 5
-    python scripts/benchmark.py --database oracle --sql "SELECT 1 FROM DUAL" --iterations 30 --warmups 5
+Run a baseline workload:
 
-The CLI accepts one SELECT statement or read-only CTE. Each run uses a read-only transaction, consumes the result rows in batches, and records per-run elapsed time, rows returned, min, max, mean, median, P95, P99, and execution rate. Connection setup is reported separately. Timings include query execution and result fetching, but exclude transaction setup and rollback. Warm-ups may affect cache state; the report labels cache conditions as uncontrolled.
+```sh
+python scripts/run_baselines.py --database postgres --experiment order-status-summary --data data/generated/orders-10000-seed-42 --iterations 30 --warmups 5
+```
 
-Use at least 30 measured iterations for useful percentile estimates. The CLI flags smaller samples in the report. Optional --dataset-size and --dataset-seed values are metadata only; supply them only when those values describe the data loaded in the selected database. The report records host OS and CPU count, but does not capture container limits or database configuration. A SELECT 1 run checks the engine; it is not a meaningful performance comparison.
+Available baseline IDs are `order-status-summary`, `customer-order-totals`, and `category-product-sales`. The script checks database row counts against the selected dataset manifest before measuring.
 
-Reports are JSON and are not overwritten if the output path already exists. The results/ directory is ignored by Git. All database credentials remain in .env and are not included in reports.
+Compare the filtered order query with and without the composite index:
 
-## Run baseline experiments
+```sh
+python scripts/run_index_experiment.py --database postgres --experiment fulfilled-orders-by-date --data data/generated/orders-10000-seed-42 --iterations 30 --warmups 5
+```
 
-Generate a dataset, start the database containers, and apply the schema before loading data. The loader checks that the benchmark tables are empty and stops if they already contain rows:
+The index experiment temporarily removes and recreates `idx_orders_status_date`; it verifies equivalent query results and restores the index's original presence state. Reports are written to the ignored `results/` directory.
 
-    python scripts/generate_data.py --orders 10000 --seed 42
-    python scripts/load_data.py --database postgres --data data/generated/orders-10000-seed-42
+For a simple benchmark-engine smoke test, run `SELECT 1` against a supported database:
 
-Repeat the load command with `mysql` or `oracle` to prepare those databases. To intentionally replace rows in the project's benchmark tables, pass `--replace`; this deletes those tables' rows before loading. Back up anything you need first.
+```sh
+python scripts/benchmark.py --database postgres --sql "SELECT 1" --iterations 30 --warmups 5
+python scripts/benchmark.py --database mysql --sql "SELECT 1" --iterations 30 --warmups 5
+python scripts/benchmark.py --database oracle --sql "SELECT 1 FROM DUAL" --iterations 30 --warmups 5
+```
 
-The initial baseline catalog contains order totals by status, customer order totals, and product sales by category. Run one experiment after loading the same generated dataset:
+The smoke test checks connectivity and execution; it is not a useful performance comparison.
 
-    python scripts/run_baselines.py --database postgres --experiment order-status-summary --data data/generated/orders-10000-seed-42 --iterations 30 --warmups 5
+## Benchmark methodology
 
-Use `customer-order-totals` or `category-product-sales` for the other catalog entries. Run the same dataset, experiment, iteration count, and warm-up count against each database. Reports include the dataset's requested order count and seed, database and driver versions, individual timings, and a summary. Results go under `results/baselines/`, which is ignored by Git. Cache state and container resource limits remain uncontrolled, so treat these initial measurements as local baselines rather than universal rankings.
+- Each benchmark opens one database connection, performs the requested warm-up runs, then records individual measured runs. Connection setup is reported separately.
+- The timed interval covers client-side query execution and fetching all result rows in batches. Transaction setup and rollback are excluded.
+- Each query runs in a read-only transaction. The CLI accepts one `SELECT` statement or read-only CTE and rejects other statement types.
+- Reports include database and driver versions, Python version, query hash, dataset metadata when supplied, individual timings, row counts, minimum, maximum, mean, median, P95, P99, and throughput.
+- Percentiles use the nearest-rank method. Fewer than 30 iterations are flagged as descriptive only.
+- Warm-ups can affect database caches. Cache conditions are reported as uncontrolled; the CLI does not capture container resource limits or database configuration.
+- Index creation and removal are outside the measured query interval. The optimizer may choose a different access path; execution-plan capture is planned for a later phase.
+- Cross-database timings depend on the local machine, database versions, drivers, container settings, and cache state. Treat them as observations from one setup, not universal rankings.
 
-## Compare an index
+## Development roadmap
 
-The index experiment compares a filtered order aggregate before and after creating the existing `(order_status, ordered_at)` index. It checks that the result rows are identical and restores whether the index existed before the run:
+Phases 1–7 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
 
-    python scripts/run_index_experiment.py --database postgres --experiment fulfilled-orders-by-date --data data/generated/orders-10000-seed-42 --iterations 30 --warmups 5
+| Phase | Status | Planned work |
+| --- | --- | --- |
+| 1–7 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, and index experiments. |
+| 8 | Planned | Capture and summarize database-specific execution plans. |
+| 9 | Planned | Advanced SQL tuning experiments. |
+| 10 | Planned | Oracle PL/SQL and bulk-processing experiments. |
+| 11 | Planned | Partitioning experiments where database edition support allows. |
+| 12 | Planned | Transaction, concurrency, and lock experiments. |
+| 13 | Planned | Cross-database reports and exports. |
+| 14 | Planned | FastAPI service and benchmark execution management. |
+| 15 | Planned | Persist benchmark history and expose it through the API. |
+| 16 | Planned | React and TypeScript dashboard using actual experiment results. |
+| 17 | Planned | Automated integration tests and CI workflows. |
+| 18 | Planned | Reproducibility review, final documentation, and release preparation. |
 
-The command temporarily drops or creates `idx_orders_status_date` in the selected local database. Run it only after loading the dataset and applying the schema. Index build and removal time is excluded from query timings. Comparison and per-state JSON reports go to `results/indexes/`. A later phase will capture execution plans to confirm which access path the optimizer chose.
+## Known limitations
+
+- The project currently targets local Docker-based development; it is not a production deployment or managed benchmark service.
+- The benchmark engine runs one query at a time and does not generate concurrent load.
+- Cache state, container CPU and memory limits, and database configuration are not controlled or fully captured.
+- The index experiment measures one catalogued query and index. An observed timing change alone does not explain the optimizer's decision; execution-plan analysis is a planned next phase.
+- The REST API, persisted result history, dashboard, and CI workflows are not implemented yet.
+- Results depend on dataset size, hardware, database and driver versions, and configuration. Do not generalize a local run into a universal database ranking.
+
+## Contributing
+
+Contributions and focused experiment proposals are welcome. Before opening a pull request:
+
+1. Keep changes scoped and explain the problem or hypothesis behind a new experiment.
+2. Use synthetic data only; do not commit `.env`, credentials, generated datasets, or local benchmark reports.
+3. Run the relevant tests. The full suite requires Docker databases and a configured `.env` file.
+4. For performance changes, include the dataset size and seed, database versions, measurement settings, result-equivalence check, and known limitations. Do not present a smoke test as a performance result.
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE).
+This project is licensed under the [MIT License](LICENSE).
