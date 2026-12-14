@@ -6,7 +6,7 @@ The examples will use a fictional e-commerce system, with synthetic customers, p
 
 ## Status
 
-The repository includes local database containers, versioned enterprise schema migrations, and a seeded synthetic dataset generator. Benchmark execution, API, and dashboard are still planned.
+The repository includes local database containers, versioned enterprise schema migrations, a seeded synthetic dataset generator, and an initial read-only benchmark CLI. The API and dashboard are still planned.
 
 ## Planned direction
 
@@ -60,6 +60,27 @@ This phase produces CSV files; loading generated datasets into the database cont
     python -m unittest discover -s tests -p test_data_generator.py -v
 
 The complete test suite also runs schema integration tests and therefore requires Docker containers and a configured .env.
+
+## Run a benchmark
+
+Install the pinned Python database drivers in a virtual environment:
+
+    python -m venv .venv
+    .venv\Scripts\python.exe -m pip install -r requirements.txt
+
+On Linux or macOS, use .venv/bin/python for the second command. The benchmark CLI reads local connection settings from .env.
+
+Run a read-only smoke query against a database:
+
+    python scripts/benchmark.py --database postgres --sql "SELECT 1" --iterations 30 --warmups 5 --output results/postgres-smoke.json
+    python scripts/benchmark.py --database mysql --sql "SELECT 1" --iterations 30 --warmups 5
+    python scripts/benchmark.py --database oracle --sql "SELECT 1 FROM DUAL" --iterations 30 --warmups 5
+
+The CLI accepts one SELECT statement or read-only CTE. Each run uses a read-only transaction, consumes the result rows in batches, and records per-run elapsed time, rows returned, min, max, mean, median, P95, P99, and execution rate. Connection setup is reported separately. Timings include query execution and result fetching, but exclude transaction setup and rollback. Warm-ups may affect cache state; the report labels cache conditions as uncontrolled.
+
+Use at least 30 measured iterations for useful percentile estimates. The CLI flags smaller samples in the report. Optional --dataset-size and --dataset-seed values are metadata only; supply them only when those values describe the data loaded in the selected database. The report records host OS and CPU count, but does not capture container limits or database configuration. A SELECT 1 run checks the engine; it is not a meaningful performance comparison.
+
+Reports are JSON and are not overwritten if the output path already exists. The results/ directory is ignored by Git. All database credentials remain in .env and are not included in reports.
 
 ## License
 
