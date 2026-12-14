@@ -1,0 +1,12 @@
+[
+  {
+    "id": "fulfilled-orders-by-date",
+    "title": "Fulfilled order totals by date",
+    "problem": "Find fulfilled orders from a date threshold and aggregate their count and value.",
+    "hypothesis": "An index beginning with order_status followed by ordered_at can reduce rows read for this filter.",
+    "table": "orders",
+    "index_name": "idx_orders_status_date",
+    "index_columns": ["order_status", "ordered_at"],
+    "sql": "SELECT COUNT(*) AS order_count, COALESCE(SUM(total_amount), 0) AS gross_amount FROM orders WHERE order_status = 'FULFILLED' AND ordered_at >= DATE '2020-06-01'"
+  }
+]

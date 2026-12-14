@@ -97,6 +97,14 @@ The initial baseline catalog contains order totals by status, customer order tot
 
 Use `customer-order-totals` or `category-product-sales` for the other catalog entries. Run the same dataset, experiment, iteration count, and warm-up count against each database. Reports include the dataset's requested order count and seed, database and driver versions, individual timings, and a summary. Results go under `results/baselines/`, which is ignored by Git. Cache state and container resource limits remain uncontrolled, so treat these initial measurements as local baselines rather than universal rankings.
 
+## Compare an index
+
+The index experiment compares a filtered order aggregate before and after creating the existing `(order_status, ordered_at)` index. It checks that the result rows are identical and restores whether the index existed before the run:
+
+    python scripts/run_index_experiment.py --database postgres --experiment fulfilled-orders-by-date --data data/generated/orders-10000-seed-42 --iterations 30 --warmups 5
+
+The command temporarily drops or creates `idx_orders_status_date` in the selected local database. Run it only after loading the dataset and applying the schema. Index build and removal time is excluded from query timings. Comparison and per-state JSON reports go to `results/indexes/`. A later phase will capture execution plans to confirm which access path the optimizer chose.
+
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE).
