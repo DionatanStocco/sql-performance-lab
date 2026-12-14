@@ -1,0 +1,20 @@
+[
+  {
+    "id": "order-status-summary",
+    "title": "Order totals by status",
+    "problem": "Summarize order volume and revenue across the current order statuses.",
+    "sql": "SELECT order_status, COUNT(*) AS order_count, SUM(total_amount) AS gross_amount FROM orders GROUP BY order_status ORDER BY order_status"
+  },
+  {
+    "id": "customer-order-totals",
+    "title": "Customer order totals",
+    "problem": "Aggregate order count and spend per customer, including customers without orders.",
+    "sql": "SELECT c.customer_id, COUNT(o.order_id) AS order_count, COALESCE(SUM(o.total_amount), 0) AS gross_amount FROM customers c LEFT JOIN orders o ON o.customer_id = c.customer_id GROUP BY c.customer_id ORDER BY c.customer_id"
+  },
+  {
+    "id": "category-product-sales",
+    "title": "Product sales by category",
+    "problem": "Aggregate ordered units and item revenue across the product catalog.",
+    "sql": "SELECT c.category_id, c.category_name, SUM(oi.quantity) AS units_sold, SUM(oi.quantity * oi.unit_price - oi.discount_amount) AS net_item_amount FROM categories c JOIN products p ON p.category_id = c.category_id JOIN order_items oi ON oi.product_id = p.product_id GROUP BY c.category_id, c.category_name ORDER BY c.category_id"
+  }
+]

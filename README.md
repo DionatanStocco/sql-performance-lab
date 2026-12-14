@@ -82,6 +82,21 @@ Use at least 30 measured iterations for useful percentile estimates. The CLI fla
 
 Reports are JSON and are not overwritten if the output path already exists. The results/ directory is ignored by Git. All database credentials remain in .env and are not included in reports.
 
+## Run baseline experiments
+
+Generate a dataset, start the database containers, and apply the schema before loading data. The loader checks that the benchmark tables are empty and stops if they already contain rows:
+
+    python scripts/generate_data.py --orders 10000 --seed 42
+    python scripts/load_data.py --database postgres --data data/generated/orders-10000-seed-42
+
+Repeat the load command with `mysql` or `oracle` to prepare those databases. To intentionally replace rows in the project's benchmark tables, pass `--replace`; this deletes those tables' rows before loading. Back up anything you need first.
+
+The initial baseline catalog contains order totals by status, customer order totals, and product sales by category. Run one experiment after loading the same generated dataset:
+
+    python scripts/run_baselines.py --database postgres --experiment order-status-summary --data data/generated/orders-10000-seed-42 --iterations 30 --warmups 5
+
+Use `customer-order-totals` or `category-product-sales` for the other catalog entries. Run the same dataset, experiment, iteration count, and warm-up count against each database. Reports include the dataset's requested order count and seed, database and driver versions, individual timings, and a summary. Results go under `results/baselines/`, which is ignored by Git. Cache state and container resource limits remain uncontrolled, so treat these initial measurements as local baselines rather than universal rankings.
+
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE).
