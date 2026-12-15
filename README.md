@@ -43,7 +43,8 @@ The repository is being developed in public, one phase at a time. Implemented to
 | CSV loading into the local databases | Implemented |
 | Read-only benchmark CLI and JSON reports | Implemented |
 | Baseline and index experiments | Implemented |
-| Execution-plan capture, REST API, result history, and dashboard | Planned |
+| Database-specific estimated execution-plan capture | Implemented |
+| REST API, result history, and dashboard | Planned |
 
 ## Architecture
 
@@ -59,6 +60,7 @@ flowchart LR
     Dataset[(CSV files and manifest)]
     Loader[CSV loader]
     Experiments[Baseline and index experiment runners]
+    PlanCapture[Execution plan capture script]
     Catalogs[Experiment JSON catalogs]
     Engine[Read-only benchmark engine]
     Drivers[Python database drivers]
@@ -79,11 +81,14 @@ flowchart LR
     Loader --> Drivers
     Experiments --> Catalogs
     Experiments --> Engine
+    Experiments --> PlanCapture
     Engine --> Drivers
+    PlanCapture --> Drivers
     Drivers --> PostgreSQL
     Drivers --> MySQL
     Drivers --> Oracle
     Engine --> Reports
+    PlanCapture --> Reports
 ```
 
 ## Technology stack
@@ -102,6 +107,7 @@ flowchart LR
 - Load a generated dataset into each local database. The loader refuses to replace populated tables unless `--replace` is explicitly supplied.
 - Run one read-only `SELECT` or read-only CTE repeatedly, with warm-ups, per-run timings, row counts, and summary statistics.
 - Run the catalogued baseline workloads and compare the selected order query with and without its composite index. The index experiment checks result equivalence and restores the index's original state.
+- Capture native estimated plans with and without the catalogued index using PostgreSQL `EXPLAIN (FORMAT JSON)`, MySQL `EXPLAIN FORMAT=JSON`, and Oracle `DBMS_XPLAN`.
 - Save detailed JSON reports under `results/`; this local output directory is ignored by Git.
 
 ## Project structure
@@ -125,6 +131,7 @@ flowchart LR
 │   └── indexes.json
 ├── scripts/
 │   ├── benchmark.py
+│   ├── capture_execution_plan.py
 │   ├── generate_data.py
 │   ├── load_data.py
 │   ├── migrate.py
@@ -134,6 +141,7 @@ flowchart LR
     ├── test_baseline_experiments.py
     ├── test_benchmark_engine.py
     ├── test_data_generator.py
+    ├── test_execution_plan_capture.py
     ├── test_index_experiments.py
     └── test_schema_migrations.py
 ```
@@ -145,7 +153,7 @@ flowchart LR
 | `order-status-summary` | Group orders by status | Count orders and sum order value by status. |
 | `customer-order-totals` | Customer-to-order aggregation | Count orders and sum order value per customer, including customers without orders. |
 | `category-product-sales` | Three-table join and aggregation | Aggregate item quantity and net value by product category. |
-| `fulfilled-orders-by-date` | Filtered order aggregate with an index comparison | Compare the same count and sum query without and with `idx_orders_status_date`. |
+| `fulfilled-orders-by-date` | Filtered order aggregate with an index comparison | Compare the same count and sum query without and with `idx_orders_status_date`; capture its estimated plan in both states. |
 
 Definitions live in [`experiments/baselines.json`](experiments/baselines.json) and [`experiments/indexes.json`](experiments/indexes.json). The index experiment changes one local index temporarily and restores its original state when it finishes.
 
@@ -259,6 +267,14 @@ python scripts/run_index_experiment.py --database postgres --experiment fulfille
 
 The index experiment temporarily removes and recreates `idx_orders_status_date`; it verifies equivalent query results and restores the index's original presence state. Reports are written to the ignored `results/` directory.
 
+Capture the database's estimated plan for the same query with and without the index:
+
+```sh
+python scripts/capture_execution_plan.py --database postgres --experiment fulfilled-orders-by-date --data data/generated/orders-10000-seed-42
+```
+
+Use `mysql` or `oracle` for the other engines. PostgreSQL and MySQL plans are saved in their native JSON formats; Oracle output comes from `DBMS_XPLAN.DISPLAY`. The command restores the index's original presence state and writes a report under `results/plans/`. `EXPLAIN` captures an estimated plan; it does not execute the query or report actual row counts and timings.
+
 For a simple benchmark-engine smoke test, run `SELECT 1` against a supported database:
 
 ```sh
@@ -277,17 +293,16 @@ The smoke test checks connectivity and execution; it is not a useful performance
 - Reports include database and driver versions, Python version, query hash, dataset metadata when supplied, individual timings, row counts, minimum, maximum, mean, median, P95, P99, and throughput.
 - Percentiles use the nearest-rank method. Fewer than 30 iterations are flagged as descriptive only.
 - Warm-ups can affect database caches. Cache conditions are reported as uncontrolled; the CLI does not capture container resource limits or database configuration.
-- Index creation and removal are outside the measured query interval. The optimizer may choose a different access path; execution-plan capture is planned for a later phase.
+- Index creation and removal are outside the measured query interval. The optimizer may choose a different access path; the execution-plan capture command records estimated plans for review.
 - Cross-database timings depend on the local machine, database versions, drivers, container settings, and cache state. Treat them as observations from one setup, not universal rankings.
 
 ## Development roadmap
 
-Phases 1–7 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
+Phases 1–8 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
 
 | Phase | Status | Planned work |
 | --- | --- | --- |
-| 1–7 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, and index experiments. |
-| 8 | Planned | Capture and summarize database-specific execution plans. |
+| 1–8 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, index experiments, and estimated plan capture. |
 | 9 | Planned | Advanced SQL tuning experiments. |
 | 10 | Planned | Oracle PL/SQL and bulk-processing experiments. |
 | 11 | Planned | Partitioning experiments where database edition support allows. |
@@ -304,7 +319,7 @@ Phases 1–7 are implemented. The remaining roadmap is planned; each item will b
 - The project currently targets local Docker-based development; it is not a production deployment or managed benchmark service.
 - The benchmark engine runs one query at a time and does not generate concurrent load.
 - Cache state, container CPU and memory limits, and database configuration are not controlled or fully captured.
-- The index experiment measures one catalogued query and index. An observed timing change alone does not explain the optimizer's decision; execution-plan analysis is a planned next phase.
+- Plan capture currently covers one catalogued query. Plans and cost units differ between database engines; this phase captures estimated plans but not actual runtime rows or resource use.
 - The REST API, persisted result history, dashboard, and CI workflows are not implemented yet.
 - Results depend on dataset size, hardware, database and driver versions, and configuration. Do not generalize a local run into a universal database ranking.
 
