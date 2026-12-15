@@ -48,6 +48,7 @@ The repository is being developed in public, one phase at a time. Implemented to
 | Oracle row-by-row versus bulk PL/SQL experiment | Implemented |
 | Range partitioning experiment on PostgreSQL, MySQL, and Oracle | Implemented |
 | Concurrent transaction and row-contention experiment | Implemented |
+| Cross-database report comparison with JSON, CSV, and Markdown exports | Implemented |
 | REST API, result history, and dashboard | Planned |
 
 ## Architecture
@@ -67,6 +68,7 @@ flowchart LR
     OracleBulk[Oracle PL/SQL bulk experiment runner]
     Partitioning[Range partition experiment runner]
     Concurrency[Concurrent transaction experiment runner]
+    Compare[Cross-database comparison and export script]
     PlanCapture[Execution plan capture script]
     Catalogs[Experiment JSON catalogs]
     Engine[Read-only benchmark engine]
@@ -100,6 +102,7 @@ flowchart LR
     Concurrency --> MySQL
     Concurrency --> Oracle
     Concurrency --> Reports
+    Compare --> Reports
     Engine --> Drivers
     PlanCapture --> Drivers
     Drivers --> PostgreSQL
@@ -129,6 +132,7 @@ flowchart LR
 - Compare Oracle row-by-row audit inserts with bounded `BULK COLLECT` and `FORALL`. Each trial rolls back its synthetic audit rows.
 - Compare a date-bounded aggregate on an unpartitioned copy of `orders` and a range-partitioned copy across all three databases. The runner verifies equivalent results and drops its temporary tables.
 - Measure concurrent transactions updating one shared counter row versus worker-specific rows. Each operation commits independently; result totals are checked and the scratch table is dropped.
+- Compare compatible JSON reports from different database engines and export normalized metrics to JSON, CSV, and Markdown.
 - Save detailed JSON reports under `results/`; this local output directory is ignored by Git.
 
 ## Project structure
@@ -157,6 +161,7 @@ flowchart LR
 ├── scripts/
 │   ├── benchmark.py
 │   ├── capture_execution_plan.py
+│   ├── export_comparison.py
 │   ├── generate_data.py
 │   ├── load_data.py
 │   ├── migrate.py
@@ -172,6 +177,7 @@ flowchart LR
     ├── test_data_generator.py
     ├── test_advanced_sql_experiments.py
     ├── test_concurrency_experiment.py
+    ├── test_comparison_exports.py
     ├── test_execution_plan_capture.py
     ├── test_index_experiments.py
     ├── test_oracle_bulk_experiment.py
@@ -192,6 +198,7 @@ flowchart LR
 | `fulfilled-order-audit-insert` | Oracle row-by-row insert versus `BULK COLLECT` and `FORALL` | Insert a synthetic audit row for every fulfilled order, then roll back each trial. |
 | `orders-by-quarter` | Heap table versus quarterly range partitioning | Compare a July–September order status aggregate using temporary copies without keys or indexes. |
 | `counter-row-contention` | Shared counter row versus worker-striped rows | Compare committed update throughput and client-observed transaction latency as concurrent workers contend for row locks. |
+| Comparison exporter | Compatible reports from different database engines | Align case labels and configuration, then export descriptive metrics as JSON, CSV, and Markdown. |
 
 Definitions live in [`experiments/baselines.json`](experiments/baselines.json), [`experiments/indexes.json`](experiments/indexes.json), [`experiments/advanced_sql.json`](experiments/advanced_sql.json), [`experiments/oracle_bulk.json`](experiments/oracle_bulk.json), [`experiments/partitioning.json`](experiments/partitioning.json), and [`experiments/concurrency.json`](experiments/concurrency.json). Index and plan experiments temporarily change one local index and restore its original presence state when they finish.
 
@@ -355,6 +362,14 @@ python scripts/run_concurrency_experiment.py --database postgres --experiment co
 
 Each worker uses its own connection and commits every counter update. The shared-row scenario directs all workers to one row; the striped scenario assigns each worker a separate row. Scenario order alternates between rounds to reduce fixed ordering effects. The runner validates committed totals and drops its scratch table when finished.
 
+Compare reports for the same experiment from at least two database engines. Provide one report path per engine. For example, replace the paths below with the generated `order-status-summary` files:
+
+```sh
+python scripts/export_comparison.py --reports results/baselines/order-status-summary-postgres-report.json results/baselines/order-status-summary-mysql-report.json results/baselines/order-status-summary-oracle-report.json --output results/comparisons/order-status-summary
+```
+
+The exporter checks experiment and case labels, dataset metadata, sample counts, and metric types. When a report contains multiple cases, select a shared label with `--case`. It refuses to overwrite existing exports and writes `.json`, `.csv`, and `.md` files. Comparison output is descriptive; local hardware, database settings, and cache conditions can differ.
+
 ## Benchmark methodology
 
 - Each benchmark opens one database connection, performs the requested warm-up runs, then records individual measured runs. Connection setup is reported separately.
@@ -365,6 +380,7 @@ Each worker uses its own connection and commits every counter update. The shared
 - The Oracle PL/SQL experiment includes the PL/SQL call and OUT bind retrieval in its timing, but excludes connection setup and rollback. Rows processed per second is reported separately from result-fetch throughput.
 - The partitioning experiment copies `orders` into temporary heap and quarterly range-partitioned tables. Copy and DDL time are reported separately and excluded from query measurements; the runner checks result equivalence before timing.
 - The concurrency experiment measures client-observed time for each update-and-commit transaction plus total wall time per round. It reports throughput and latency percentiles, but does not collect database-native lock wait time.
+- The cross-database exporter requires compatible experiment/case labels, matching available dataset and workload metadata, and matching metric types. It does not adjust for hardware, database configuration, or cache differences.
 - Percentiles use the nearest-rank method. Fewer than 30 iterations are flagged as descriptive only.
 - Warm-ups can affect database caches. Cache conditions are reported as uncontrolled; the CLI does not capture container resource limits or database configuration.
 - Index creation and removal are outside the measured query interval. The optimizer may choose a different access path; the execution-plan capture command records estimated plans for review.
@@ -372,12 +388,11 @@ Each worker uses its own connection and commits every counter update. The shared
 
 ## Development roadmap
 
-Phases 1–12 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
+Phases 1–13 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
 
 | Phase | Status | Planned work |
 | --- | --- | --- |
-| 1–12 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, index and plan experiments, advanced SQL, Oracle bulk processing, range partitioning, and concurrent transaction experiments. |
-| 13 | Planned | Cross-database reports and exports. |
+| 1–13 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, index and plan experiments, advanced SQL, Oracle bulk processing, range partitioning, concurrent transactions, and cross-database report exports. |
 | 14 | Planned | FastAPI service and benchmark execution management. |
 | 15 | Planned | Persist benchmark history and expose it through the API. |
 | 16 | Planned | React and TypeScript dashboard using actual experiment results. |
