@@ -1,0 +1,10 @@
+[
+  {
+    "id": "counter-row-contention",
+    "title": "Concurrent counter updates with shared and striped rows",
+    "problem": "Concurrent transactions updating one frequently written row queue behind the same row lock.",
+    "hypothesis": "Distributing workers across independent counter rows can reduce lock contention while preserving the total number of committed increments.",
+    "transaction_boundary": "One update and commit per operation",
+    "scenarios": ["shared-row", "worker-striped-rows"]
+  }
+]
