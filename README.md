@@ -29,9 +29,9 @@ The examples will use a fictional e-commerce system, with synthetic customers, p
 
 ## Project overview
 
-SQL Performance Lab is a local, reproducible environment for exploring database performance with a synthetic e-commerce workload. It currently supports PostgreSQL, MySQL, and Oracle Database Free. Python scripts generate and load seeded data, run read-only measurements, and compare a query before and after an index change.
+SQL Performance Lab is a local, reproducible environment for exploring database performance with a synthetic e-commerce workload. It currently supports PostgreSQL, MySQL, and Oracle Database Free. Python scripts generate and load seeded data, run read-only measurements, and compare equivalent SQL formulations and index states.
 
-The repository is being developed in public, one phase at a time. Implemented tools produce JSON reports with individual timings and environment metadata; later roadmap items include execution-plan analysis, an API, and a dashboard.
+The repository is being developed in public, one phase at a time. Implemented tools produce JSON reports with individual timings and environment metadata. Later roadmap items include an API and dashboard.
 
 ## Implementation status
 
@@ -44,6 +44,7 @@ The repository is being developed in public, one phase at a time. Implemented to
 | Read-only benchmark CLI and JSON reports | Implemented |
 | Baseline and index experiments | Implemented |
 | Database-specific estimated execution-plan capture | Implemented |
+| Advanced SQL formulation experiments with result checks | Implemented |
 | REST API, result history, and dashboard | Planned |
 
 ## Architecture
@@ -59,7 +60,7 @@ flowchart LR
     Generator[Seeded data generator]
     Dataset[(CSV files and manifest)]
     Loader[CSV loader]
-    Experiments[Baseline and index experiment runners]
+    Experiments[Baseline, index, and advanced SQL runners]
     PlanCapture[Execution plan capture script]
     Catalogs[Experiment JSON catalogs]
     Engine[Read-only benchmark engine]
@@ -106,7 +107,7 @@ flowchart LR
 - Generate deterministic synthetic CSV datasets from an order count and seed. The manifest records row counts and SHA-256 hashes.
 - Load a generated dataset into each local database. The loader refuses to replace populated tables unless `--replace` is explicitly supplied.
 - Run one read-only `SELECT` or read-only CTE repeatedly, with warm-ups, per-run timings, row counts, and summary statistics.
-- Run the catalogued baseline workloads and compare the selected order query with and without its composite index. The index experiment checks result equivalence and restores the index's original state.
+- Run catalogued baseline workloads, compare a query with and without its composite index, and compare advanced SQL formulations. Result equivalence is checked before the advanced queries are timed.
 - Capture native estimated plans with and without the catalogued index using PostgreSQL `EXPLAIN (FORMAT JSON)`, MySQL `EXPLAIN FORMAT=JSON`, and Oracle `DBMS_XPLAN`.
 - Save detailed JSON reports under `results/`; this local output directory is ignored by Git.
 
@@ -127,6 +128,7 @@ flowchart LR
 │       ├── oracle/V001__enterprise_schema.sql
 │       └── postgres/V001__enterprise_schema.sql
 ├── experiments/
+│   ├── advanced_sql.json
 │   ├── baselines.json
 │   └── indexes.json
 ├── scripts/
@@ -135,12 +137,14 @@ flowchart LR
 │   ├── generate_data.py
 │   ├── load_data.py
 │   ├── migrate.py
+│   ├── run_advanced_experiment.py
 │   ├── run_baselines.py
 │   └── run_index_experiment.py
 └── tests/
     ├── test_baseline_experiments.py
     ├── test_benchmark_engine.py
     ├── test_data_generator.py
+    ├── test_advanced_sql_experiments.py
     ├── test_execution_plan_capture.py
     ├── test_index_experiments.py
     └── test_schema_migrations.py
@@ -154,8 +158,10 @@ flowchart LR
 | `customer-order-totals` | Customer-to-order aggregation | Count orders and sum order value per customer, including customers without orders. |
 | `category-product-sales` | Three-table join and aggregation | Aggregate item quantity and net value by product category. |
 | `fulfilled-orders-by-date` | Filtered order aggregate with an index comparison | Compare the same count and sum query without and with `idx_orders_status_date`; capture its estimated plan in both states. |
+| `fulfilled-customer-semijoin` | `JOIN DISTINCT` versus `EXISTS` | Return customers with fulfilled orders without duplicate customer rows. |
+| `fulfilled-order-latest-event` | Correlated `MAX` versus grouped `LEFT JOIN` | Find each fulfilled order's latest transaction event. |
 
-Definitions live in [`experiments/baselines.json`](experiments/baselines.json) and [`experiments/indexes.json`](experiments/indexes.json). The index experiment changes one local index temporarily and restores its original state when it finishes.
+Definitions live in [`experiments/baselines.json`](experiments/baselines.json), [`experiments/indexes.json`](experiments/indexes.json), and [`experiments/advanced_sql.json`](experiments/advanced_sql.json). Index and plan experiments temporarily change one local index and restore its original presence state when they finish.
 
 ## Quick start
 
@@ -259,6 +265,14 @@ python scripts/run_baselines.py --database postgres --experiment order-status-su
 
 Available baseline IDs are `order-status-summary`, `customer-order-totals`, and `category-product-sales`. The script checks database row counts against the selected dataset manifest before measuring.
 
+Compare the SQL formulations in the advanced catalog:
+
+```sh
+python scripts/run_advanced_experiment.py --database postgres --experiment fulfilled-customer-semijoin --data data/generated/orders-10000-seed-42 --iterations 30 --warmups 5
+```
+
+The other experiment is `fulfilled-order-latest-event`. The runner compares the complete result sets and stops without timing if they differ. Its report records both query measurements and result hashes. The candidate SQL is not assumed to be faster.
+
 Compare the filtered order query with and without the composite index:
 
 ```sh
@@ -291,6 +305,7 @@ The smoke test checks connectivity and execution; it is not a useful performance
 - The timed interval covers client-side query execution and fetching all result rows in batches. Transaction setup and rollback are excluded.
 - Each query runs in a read-only transaction. The CLI accepts one `SELECT` statement or read-only CTE and rejects other statement types.
 - Reports include database and driver versions, Python version, query hash, dataset metadata when supplied, individual timings, row counts, minimum, maximum, mean, median, P95, P99, and throughput.
+- The advanced SQL runner compares full result sets before timing either query and records hashes and row counts for the equivalence check.
 - Percentiles use the nearest-rank method. Fewer than 30 iterations are flagged as descriptive only.
 - Warm-ups can affect database caches. Cache conditions are reported as uncontrolled; the CLI does not capture container resource limits or database configuration.
 - Index creation and removal are outside the measured query interval. The optimizer may choose a different access path; the execution-plan capture command records estimated plans for review.
@@ -298,12 +313,11 @@ The smoke test checks connectivity and execution; it is not a useful performance
 
 ## Development roadmap
 
-Phases 1–8 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
+Phases 1–9 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
 
 | Phase | Status | Planned work |
 | --- | --- | --- |
-| 1–8 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, index experiments, and estimated plan capture. |
-| 9 | Planned | Advanced SQL tuning experiments. |
+| 1–9 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baseline, index, plan, and advanced SQL experiments. |
 | 10 | Planned | Oracle PL/SQL and bulk-processing experiments. |
 | 11 | Planned | Partitioning experiments where database edition support allows. |
 | 12 | Planned | Transaction, concurrency, and lock experiments. |
@@ -320,6 +334,7 @@ Phases 1–8 are implemented. The remaining roadmap is planned; each item will b
 - The benchmark engine runs one query at a time and does not generate concurrent load.
 - Cache state, container CPU and memory limits, and database configuration are not controlled or fully captured.
 - Plan capture currently covers one catalogued query. Plans and cost units differ between database engines; this phase captures estimated plans but not actual runtime rows or resource use.
+- Advanced SQL comparisons currently cover two catalogued query pairs. Their results and performance depend on data distribution, indexes, statistics, database configuration, and cache state.
 - The REST API, persisted result history, dashboard, and CI workflows are not implemented yet.
 - Results depend on dataset size, hardware, database and driver versions, and configuration. Do not generalize a local run into a universal database ranking.
 

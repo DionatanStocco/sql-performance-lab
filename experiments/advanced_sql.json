@@ -1,0 +1,22 @@
+[
+  {
+    "id": "fulfilled-customer-semijoin",
+    "title": "Customers with fulfilled orders",
+    "problem": "Return each customer with at least one fulfilled order without duplicating customer rows.",
+    "hypothesis": "EXISTS expresses a semijoin directly and may avoid building and deduplicating the joined row set.",
+    "baseline_label": "distinct-join",
+    "candidate_label": "exists-semijoin",
+    "baseline_sql": "SELECT DISTINCT c.customer_id FROM customers c JOIN orders o ON o.customer_id = c.customer_id WHERE o.order_status = 'FULFILLED' ORDER BY c.customer_id",
+    "candidate_sql": "SELECT c.customer_id FROM customers c WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id AND o.order_status = 'FULFILLED') ORDER BY c.customer_id"
+  },
+  {
+    "id": "fulfilled-order-latest-event",
+    "title": "Latest event for fulfilled orders",
+    "problem": "Find the latest transaction-history event for every fulfilled order.",
+    "hypothesis": "Pre-aggregating transaction history once may be preferable to evaluating a correlated MAX subquery for each qualifying order.",
+    "baseline_label": "correlated-max",
+    "candidate_label": "grouped-join",
+    "baseline_sql": "SELECT o.order_id, (SELECT MAX(t.occurred_at) FROM transaction_history t WHERE t.order_id = o.order_id) AS latest_event_at FROM orders o WHERE o.order_status = 'FULFILLED' ORDER BY o.order_id",
+    "candidate_sql": "SELECT o.order_id, t.latest_event_at FROM orders o LEFT JOIN (SELECT order_id, MAX(occurred_at) AS latest_event_at FROM transaction_history GROUP BY order_id) t ON t.order_id = o.order_id WHERE o.order_status = 'FULFILLED' ORDER BY o.order_id"
+  }
+]
