@@ -29,7 +29,7 @@ The examples will use a fictional e-commerce system, with synthetic customers, p
 
 ## Project overview
 
-SQL Performance Lab is a local, reproducible environment for exploring database performance with a synthetic e-commerce workload. It currently supports PostgreSQL, MySQL, and Oracle Database Free. Python scripts generate and load seeded data, run read-only measurements, and compare equivalent SQL formulations and index states.
+SQL Performance Lab is a local, reproducible environment for exploring database performance with a synthetic e-commerce workload. It currently supports PostgreSQL, MySQL, and Oracle Database Free. Python scripts generate and load seeded data, run read-only query measurements, compare equivalent SQL formulations and index states, and capture estimated plans. The Oracle bulk-processing experiment also performs synthetic DML inside transactions that it rolls back.
 
 The repository is being developed in public, one phase at a time. Implemented tools produce JSON reports with individual timings and environment metadata. Later roadmap items include an API and dashboard.
 
@@ -45,6 +45,7 @@ The repository is being developed in public, one phase at a time. Implemented to
 | Baseline and index experiments | Implemented |
 | Database-specific estimated execution-plan capture | Implemented |
 | Advanced SQL formulation experiments with result checks | Implemented |
+| Oracle row-by-row versus bulk PL/SQL experiment | Implemented |
 | REST API, result history, and dashboard | Planned |
 
 ## Architecture
@@ -61,6 +62,7 @@ flowchart LR
     Dataset[(CSV files and manifest)]
     Loader[CSV loader]
     Experiments[Baseline, index, and advanced SQL runners]
+    OracleBulk[Oracle PL/SQL bulk experiment runner]
     PlanCapture[Execution plan capture script]
     Catalogs[Experiment JSON catalogs]
     Engine[Read-only benchmark engine]
@@ -83,6 +85,8 @@ flowchart LR
     Experiments --> Catalogs
     Experiments --> Engine
     Experiments --> PlanCapture
+    OracleBulk --> Oracle
+    OracleBulk --> Reports
     Engine --> Drivers
     PlanCapture --> Drivers
     Drivers --> PostgreSQL
@@ -109,6 +113,7 @@ flowchart LR
 - Run one read-only `SELECT` or read-only CTE repeatedly, with warm-ups, per-run timings, row counts, and summary statistics.
 - Run catalogued baseline workloads, compare a query with and without its composite index, and compare advanced SQL formulations. Result equivalence is checked before the advanced queries are timed.
 - Capture native estimated plans with and without the catalogued index using PostgreSQL `EXPLAIN (FORMAT JSON)`, MySQL `EXPLAIN FORMAT=JSON`, and Oracle `DBMS_XPLAN`.
+- Compare Oracle row-by-row audit inserts with bounded `BULK COLLECT` and `FORALL`. Each trial rolls back its synthetic audit rows.
 - Save detailed JSON reports under `results/`; this local output directory is ignored by Git.
 
 ## Project structure
@@ -130,7 +135,8 @@ flowchart LR
 ├── experiments/
 │   ├── advanced_sql.json
 │   ├── baselines.json
-│   └── indexes.json
+│   ├── indexes.json
+│   └── oracle_bulk.json
 ├── scripts/
 │   ├── benchmark.py
 │   ├── capture_execution_plan.py
@@ -139,7 +145,8 @@ flowchart LR
 │   ├── migrate.py
 │   ├── run_advanced_experiment.py
 │   ├── run_baselines.py
-│   └── run_index_experiment.py
+│   ├── run_index_experiment.py
+│   └── run_oracle_bulk_experiment.py
 └── tests/
     ├── test_baseline_experiments.py
     ├── test_benchmark_engine.py
@@ -147,6 +154,7 @@ flowchart LR
     ├── test_advanced_sql_experiments.py
     ├── test_execution_plan_capture.py
     ├── test_index_experiments.py
+    ├── test_oracle_bulk_experiment.py
     └── test_schema_migrations.py
 ```
 
@@ -160,8 +168,9 @@ flowchart LR
 | `fulfilled-orders-by-date` | Filtered order aggregate with an index comparison | Compare the same count and sum query without and with `idx_orders_status_date`; capture its estimated plan in both states. |
 | `fulfilled-customer-semijoin` | `JOIN DISTINCT` versus `EXISTS` | Return customers with fulfilled orders without duplicate customer rows. |
 | `fulfilled-order-latest-event` | Correlated `MAX` versus grouped `LEFT JOIN` | Find each fulfilled order's latest transaction event. |
+| `fulfilled-order-audit-insert` | Oracle row-by-row insert versus `BULK COLLECT` and `FORALL` | Insert a synthetic audit row for every fulfilled order, then roll back each trial. |
 
-Definitions live in [`experiments/baselines.json`](experiments/baselines.json), [`experiments/indexes.json`](experiments/indexes.json), and [`experiments/advanced_sql.json`](experiments/advanced_sql.json). Index and plan experiments temporarily change one local index and restore its original presence state when they finish.
+Definitions live in [`experiments/baselines.json`](experiments/baselines.json), [`experiments/indexes.json`](experiments/indexes.json), [`experiments/advanced_sql.json`](experiments/advanced_sql.json), and [`experiments/oracle_bulk.json`](experiments/oracle_bulk.json). Index and plan experiments temporarily change one local index and restore its original presence state when they finish.
 
 ## Quick start
 
@@ -299,6 +308,14 @@ python scripts/benchmark.py --database oracle --sql "SELECT 1 FROM DUAL" --itera
 
 The smoke test checks connectivity and execution; it is not a useful performance comparison.
 
+Run the Oracle bulk-processing experiment after loading the dataset into Oracle:
+
+```sh
+python scripts/run_oracle_bulk_experiment.py --experiment fulfilled-order-audit-insert --data data/generated/orders-10000-seed-42 --iterations 30 --warmups 5
+```
+
+The experiment compares row-by-row inserts with a 500-row `BULK COLLECT`/`FORALL` batch. It verifies the exact order-ID results before timing, inserts only synthetic rows into `audit_logs`, and rolls each invocation back. Do not run it concurrently with other writers to `audit_logs`. Reports are saved under `results/oracle-bulk/`.
+
 ## Benchmark methodology
 
 - Each benchmark opens one database connection, performs the requested warm-up runs, then records individual measured runs. Connection setup is reported separately.
@@ -306,6 +323,7 @@ The smoke test checks connectivity and execution; it is not a useful performance
 - Each query runs in a read-only transaction. The CLI accepts one `SELECT` statement or read-only CTE and rejects other statement types.
 - Reports include database and driver versions, Python version, query hash, dataset metadata when supplied, individual timings, row counts, minimum, maximum, mean, median, P95, P99, and throughput.
 - The advanced SQL runner compares full result sets before timing either query and records hashes and row counts for the equivalence check.
+- The Oracle PL/SQL experiment includes the PL/SQL call and OUT bind retrieval in its timing, but excludes connection setup and rollback. Rows processed per second is reported separately from result-fetch throughput.
 - Percentiles use the nearest-rank method. Fewer than 30 iterations are flagged as descriptive only.
 - Warm-ups can affect database caches. Cache conditions are reported as uncontrolled; the CLI does not capture container resource limits or database configuration.
 - Index creation and removal are outside the measured query interval. The optimizer may choose a different access path; the execution-plan capture command records estimated plans for review.
@@ -313,12 +331,11 @@ The smoke test checks connectivity and execution; it is not a useful performance
 
 ## Development roadmap
 
-Phases 1–9 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
+Phases 1–10 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
 
 | Phase | Status | Planned work |
 | --- | --- | --- |
-| 1–9 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baseline, index, plan, and advanced SQL experiments. |
-| 10 | Planned | Oracle PL/SQL and bulk-processing experiments. |
+| 1–10 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, index and plan experiments, advanced SQL, and Oracle bulk processing. |
 | 11 | Planned | Partitioning experiments where database edition support allows. |
 | 12 | Planned | Transaction, concurrency, and lock experiments. |
 | 13 | Planned | Cross-database reports and exports. |
@@ -335,6 +352,7 @@ Phases 1–9 are implemented. The remaining roadmap is planned; each item will b
 - Cache state, container CPU and memory limits, and database configuration are not controlled or fully captured.
 - Plan capture currently covers one catalogued query. Plans and cost units differ between database engines; this phase captures estimated plans but not actual runtime rows or resource use.
 - Advanced SQL comparisons currently cover two catalogued query pairs. Their results and performance depend on data distribution, indexes, statistics, database configuration, and cache state.
+- Oracle bulk processing currently covers one catalogued experiment against `audit_logs`; trials roll back and should not run concurrently with other writers to that table.
 - The REST API, persisted result history, dashboard, and CI workflows are not implemented yet.
 - Results depend on dataset size, hardware, database and driver versions, and configuration. Do not generalize a local run into a universal database ranking.
 

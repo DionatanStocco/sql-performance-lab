@@ -1,0 +1,13 @@
+[
+  {
+    "id": "fulfilled-order-audit-insert",
+    "title": "Row-by-row insert versus BULK COLLECT and FORALL",
+    "problem": "Create one synthetic audit event for every fulfilled order while comparing PL/SQL-to-SQL context switching.",
+    "hypothesis": "Fetching order IDs in bounded batches and inserting them with FORALL may reduce per-row SQL engine calls.",
+    "batch_size": 500,
+    "baseline_label": "cursor-row-by-row",
+    "candidate_label": "bulk-collect-forall",
+    "baseline_plsql": "DECLARE\n  v_base NUMBER;\n  v_count PLS_INTEGER := 0;\n  v_checksum NUMBER := 0;\nBEGIN\n  SELECT NVL(MAX(event_id), 0) INTO v_base FROM audit_logs;\n  FOR r IN (SELECT order_id FROM orders WHERE order_status = 'FULFILLED' ORDER BY order_id) LOOP\n    v_count := v_count + 1;\n    v_checksum := v_checksum + r.order_id;\n    INSERT INTO audit_logs (event_id, entity_type, entity_id, action, actor, changed_at, details)\n    VALUES (v_base + v_count, 'ORDER', r.order_id, 'PLSQL_BULK_TEST', 'sql-performance-lab', SYSTIMESTAMP, 'Rolled-back local benchmark');\n  END LOOP;\n  :row_count := v_count;\n  :row_id_checksum := v_checksum;\n  :first_event_id := v_base + 1;\nEND;",
+    "candidate_plsql": "DECLARE\n  TYPE t_order_ids IS TABLE OF orders.order_id%TYPE;\n  TYPE t_event_ids IS TABLE OF audit_logs.event_id%TYPE;\n  CURSOR c_orders IS SELECT order_id FROM orders WHERE order_status = 'FULFILLED' ORDER BY order_id;\n  v_order_ids t_order_ids;\n  v_event_ids t_event_ids := t_event_ids();\n  v_base NUMBER;\n  v_count PLS_INTEGER := 0;\n  v_checksum NUMBER := 0;\nBEGIN\n  SELECT NVL(MAX(event_id), 0) INTO v_base FROM audit_logs;\n  OPEN c_orders;\n  LOOP\n    FETCH c_orders BULK COLLECT INTO v_order_ids LIMIT 500;\n    EXIT WHEN v_order_ids.COUNT = 0;\n    v_event_ids := t_event_ids();\n    FOR i IN 1 .. v_order_ids.COUNT LOOP\n      v_event_ids.EXTEND;\n      v_event_ids(v_event_ids.LAST) := v_base + v_count + i;\n      v_checksum := v_checksum + v_order_ids(i);\n    END LOOP;\n    FORALL i IN 1 .. v_order_ids.COUNT\n      INSERT INTO audit_logs (event_id, entity_type, entity_id, action, actor, changed_at, details)\n      VALUES (v_event_ids(i), 'ORDER', v_order_ids(i), 'PLSQL_BULK_TEST', 'sql-performance-lab', SYSTIMESTAMP, 'Rolled-back local benchmark');\n    v_count := v_count + v_order_ids.COUNT;\n  END LOOP;\n  CLOSE c_orders;\n  :row_count := v_count;\n  :row_id_checksum := v_checksum;\n  :first_event_id := v_base + 1;\nEND;"
+  }
+]
