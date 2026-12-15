@@ -78,6 +78,49 @@ class BenchmarkApiTests(unittest.TestCase):
             self.assertEqual(result.json(), detail.json())
             self.assertEqual(404, client.get("/api/v1/benchmarks/unknown").status_code)
 
+    def test_history_endpoint_filters_and_paginates_sqlite_records(self):
+        app = self.create_test_app(dataset_validator=lambda _dataset_id: None)
+        store = app.state.history_store
+        store.initialize()
+        postgres_first = store.save({
+            "experiment_id": "order-status-summary",
+            "database": "postgres",
+            "database_version": "17.12",
+            "started_at_utc": "2026-12-15T04:00:00+00:00",
+            "summary": {"median_ms": 2.1},
+        })
+        store.save({
+            "experiment_id": "order-status-summary",
+            "database": "mysql",
+            "database_version": "8.4.8",
+            "started_at_utc": "2026-12-15T04:00:01+00:00",
+            "summary": {"median_ms": 4.2},
+        })
+        store.save({
+            "experiment_id": "customer-order-totals",
+            "database": "postgres",
+            "database_version": "17.12",
+            "started_at_utc": "2026-12-15T04:00:02+00:00",
+            "summary": {"median_ms": 3.3},
+        })
+
+        with TestClient(app) as client:
+            first_page = client.get("/api/v1/history?limit=2&offset=0")
+            second_page = client.get("/api/v1/history?limit=2&offset=2")
+            filtered = client.get(
+                "/api/v1/history?database=postgres&experiment_id=order-status-summary"
+            )
+
+            self.assertEqual(200, first_page.status_code)
+            self.assertEqual(2, len(first_page.json()["items"]))
+            self.assertEqual(1, len(second_page.json()["items"]))
+            self.assertEqual(2, second_page.json()["offset"])
+            self.assertEqual(
+                [postgres_first],
+                [item["id"] for item in filtered.json()["items"]],
+            )
+            self.assertEqual(422, client.get("/api/v1/history?limit=101").status_code)
+
     def test_worker_capacity_rejects_extra_submissions(self):
         started = threading.Event()
         release = threading.Event()

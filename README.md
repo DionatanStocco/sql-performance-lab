@@ -21,6 +21,7 @@ The examples will use a fictional e-commerce system, with synthetic customers, p
 - [Project structure](#project-structure)
 - [Experiment catalog](#experiment-catalog)
 - [Quick start](#quick-start)
+- [Continuous integration](#continuous-integration)
 - [Benchmark methodology](#benchmark-methodology)
 - [Development roadmap](#development-roadmap)
 - [Known limitations](#known-limitations)
@@ -52,6 +53,7 @@ The repository is being developed in public, one phase at a time. The CLI and lo
 | Local REST API for baseline experiment execution and job status/results | Implemented |
 | Persistent benchmark history exposed through the API | Implemented |
 | React and TypeScript dashboard for local benchmark execution and history | Implemented |
+| GitHub Actions checks for Python, database integration, and dashboard build | Implemented |
 
 ## Architecture
 
@@ -198,6 +200,9 @@ flowchart LR
 │       ├── styles.css
 │       ├── vite-env.d.ts
 │       └── types.ts
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── scripts/
 │   ├── benchmark.py
 │   ├── capture_execution_plan.py
@@ -424,6 +429,10 @@ npm test
 npm run build
 ```
 
+### Continuous integration
+
+GitHub Actions runs on pushes and pull requests targeting `main`. The Python job starts PostgreSQL, MySQL, and Oracle with Docker Compose, installs the pinned Python dependencies, compiles the application modules, and runs the full unittest suite. A separate dashboard job runs the frontend tests and production build. The workflow uses the development-only sample credentials from `.env.example` and tears down its database containers after the job.
+
 Run the Oracle bulk-processing experiment after loading the dataset into Oracle:
 
 ```sh
@@ -474,7 +483,7 @@ The exporter checks experiment and case labels, dataset metadata, sample counts,
 
 ## Development roadmap
 
-Phases 1–16 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
+Phases 1–17 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
 
 | Phase | Status | Planned work |
 | --- | --- | --- |
@@ -482,7 +491,7 @@ Phases 1–16 are implemented. The remaining roadmap is planned; each item will 
 | 14 | Implemented | Local FastAPI service for catalogued baseline job submission, bounded execution, and job status. |
 | 15 | Implemented | Persist completed benchmark reports and expose searchable, paginated history through the API. |
 | 16 | Implemented | React and TypeScript dashboard for catalogued baseline jobs, actual report metrics, and filtered history. |
-| 17 | Planned | Automated integration tests and CI workflows. |
+| 17 | Implemented | API-to-SQLite history integration coverage and GitHub Actions validation for Python, all three databases, and the dashboard. |
 | 18 | Planned | Reproducibility review, final documentation, and release preparation. |
 
 ## Known limitations
@@ -497,7 +506,6 @@ Phases 1–16 are implemented. The remaining roadmap is planned; each item will 
 - The concurrency experiment currently covers one counter-update workload and per-operation commits. It does not create deadlocks, compare isolation levels or batching strategies, or report server-side lock wait metrics.
 - The API and dashboard currently run baseline experiments only. Active job state remains in process memory, with no authentication or cancellation; bind the API to loopback for local development. Completed reports persist locally in SQLite.
 - The dashboard requires the API and local dataset/database setup. It does not provide a hosted service, authentication, arbitrary SQL execution, or visualization for advanced experiment reports.
-- CI workflows are not implemented yet.
 - Results depend on dataset size, hardware, database and driver versions, and configuration. Do not generalize a local run into a universal database ranking.
 
 ## Contributing
