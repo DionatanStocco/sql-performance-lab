@@ -31,7 +31,7 @@ The examples will use a fictional e-commerce system, with synthetic customers, p
 
 SQL Performance Lab is a local, reproducible environment for exploring database performance with a synthetic e-commerce workload. It currently supports PostgreSQL, MySQL, and Oracle Database Free. Python scripts and a local REST API generate and load seeded data, run read-only query measurements, compare equivalent SQL formulations and index states, and capture estimated plans. The Oracle bulk-processing experiment also performs synthetic DML inside transactions that it rolls back.
 
-The repository is being developed in public, one phase at a time. The CLI and local API run catalogued experiments and produce timing reports with environment metadata. Completed API runs are kept in a local SQLite history; the dashboard remains planned.
+The repository is being developed in public, one phase at a time. The CLI and local API run catalogued experiments and produce timing reports with environment metadata. The local React dashboard submits baseline jobs and displays saved measurements from the API's SQLite history.
 
 ## Implementation status
 
@@ -51,15 +51,16 @@ The repository is being developed in public, one phase at a time. The CLI and lo
 | Cross-database report comparison with JSON, CSV, and Markdown exports | Implemented |
 | Local REST API for baseline experiment execution and job status/results | Implemented |
 | Persistent benchmark history exposed through the API | Implemented |
-| Results dashboard | Planned |
+| React and TypeScript dashboard for local benchmark execution and history | Implemented |
 
 ## Architecture
 
-The diagram shows the current scripts and API data flow. It excludes the planned dashboard.
+The diagram shows the local dashboard, API, history store, benchmark engine, and database flow.
 
 ```mermaid
 flowchart LR
     Developer[Developer]
+    Dashboard[React and TypeScript dashboard]
     Compose[Docker Compose]
     Migration[Schema migration script]
     SchemaSQL[Versioned SQL migrations]
@@ -82,6 +83,8 @@ flowchart LR
     MySQL[(MySQL)]
     Oracle[(Oracle Database Free)]
     Reports[(Local JSON reports)]
+    Developer --> Dashboard
+    Dashboard -->|HTTP through local Vite proxy| API
 
     Developer --> Migration
     Migration --> SchemaSQL
@@ -127,6 +130,7 @@ flowchart LR
 - **Python** for data generation, loading, migrations orchestration, experiment execution, and reporting.
 - **FastAPI** and **Uvicorn** for the local baseline-job API. Their versions are pinned in [`requirements.txt`](requirements.txt).
 - **SQLite** for the local history of completed API benchmark runs.
+- **React**, **TypeScript**, and **Vite** for the local dashboard. Exact frontend dependency versions are pinned in [`dashboard/package.json`](dashboard/package.json) and [`dashboard/package-lock.json`](dashboard/package-lock.json).
 - **PostgreSQL 17.12**, **MySQL 8.4.8**, and **Oracle Database Free 23.26.4**, run locally with [Docker Compose](compose.yaml).
 - **psycopg**, **MySQL Connector/Python**, and **python-oracledb** for Python-to-database connections. Their exact versions are pinned in [`requirements.txt`](requirements.txt).
 - **SQL** for the database-specific schemas and benchmark queries.
@@ -147,6 +151,7 @@ flowchart LR
 - Compare compatible JSON reports from different database engines and export normalized metrics to JSON, CSV, and Markdown.
 - Submit catalogued baseline benchmark jobs through a local REST API, inspect job status, and retrieve completed reports.
 - Keep completed API reports in local SQLite and search them by database and experiment with paginated history endpoints.
+- Use the local dashboard to submit catalogued baseline runs, review run timing distributions, and browse filtered, paginated benchmark history.
 - Save detailed JSON reports under `results/`; this local output directory is ignored by Git.
 
 ## Project structure
@@ -176,6 +181,23 @@ flowchart LR
 │   ├── __init__.py
 │   ├── history.py
 │   └── main.py
+├── dashboard/
+│   ├── index.html
+│   ├── package.json
+│   ├── package-lock.json
+│   ├── vite.config.ts
+│   ├── tsconfig.json
+│   ├── tsconfig.app.json
+│   ├── tsconfig.node.json
+│   └── src/
+│       ├── api.ts
+│       ├── App.tsx
+│       ├── format.ts
+│       ├── format.test.ts
+│       ├── main.tsx
+│       ├── styles.css
+│       ├── vite-env.d.ts
+│       └── types.ts
 ├── scripts/
 │   ├── benchmark.py
 │   ├── capture_execution_plan.py
@@ -380,6 +402,28 @@ Open `http://127.0.0.1:8000/docs` for the interactive API reference. `GET /healt
 
 The response includes a job ID. Poll `GET /api/v1/benchmarks/{job_id}` until its status is `completed`, then retrieve the report from `GET /api/v1/benchmarks/{job_id}/result`. The API accepts only catalogued baseline experiment IDs; arbitrary SQL is not accepted. At most two jobs run at once. Completed reports are saved to the ignored local file `results/benchmark_history.sqlite3`. List records with `GET /api/v1/history` and fetch a full report with `GET /api/v1/history/{history_id}`. Job state is in memory and disappears when the API stops, but saved history remains available after restart.
 
+### 7. Run the local dashboard
+
+Install Node.js 22.12 or newer and keep the API running in another terminal. If the API uses a port other than `8000`, configure the Vite proxy target before starting the frontend.
+
+**Windows PowerShell:**
+
+```powershell
+cd dashboard
+npm ci
+$env:VITE_API_PROXY_TARGET = "http://127.0.0.1:8001"
+npm run dev
+```
+
+Use `http://127.0.0.1:8000` if the API is running on its default port; omit the environment variable in that case. Open the local URL printed by Vite (normally `http://127.0.0.1:5173`). The dashboard submits only catalogued baseline experiments and reads completed reports from local API history.
+
+Run the frontend checks from `dashboard/`:
+
+```sh
+npm test
+npm run build
+```
+
 Run the Oracle bulk-processing experiment after loading the dataset into Oracle:
 
 ```sh
@@ -430,14 +474,14 @@ The exporter checks experiment and case labels, dataset metadata, sample counts,
 
 ## Development roadmap
 
-Phases 1–15 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
+Phases 1–16 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
 
 | Phase | Status | Planned work |
 | --- | --- | --- |
 | 1–13 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, index and plan experiments, advanced SQL, Oracle bulk processing, range partitioning, concurrent transactions, and cross-database report exports. |
 | 14 | Implemented | Local FastAPI service for catalogued baseline job submission, bounded execution, and job status. |
 | 15 | Implemented | Persist completed benchmark reports and expose searchable, paginated history through the API. |
-| 16 | Planned | React and TypeScript dashboard using actual experiment results. |
+| 16 | Implemented | React and TypeScript dashboard for catalogued baseline jobs, actual report metrics, and filtered history. |
 | 17 | Planned | Automated integration tests and CI workflows. |
 | 18 | Planned | Reproducibility review, final documentation, and release preparation. |
 
@@ -451,7 +495,8 @@ Phases 1–15 are implemented. The remaining roadmap is planned; each item will 
 - Oracle bulk processing currently covers one catalogued experiment against `audit_logs`; trials roll back and should not run concurrently with other writers to that table.
 - The partitioning comparison currently covers one date-bounded aggregate on constraint-free copies. It does not compare partitioned-table insert cost, index designs, maintenance, or plans, and its fixed quarterly ranges suit the synthetic 2020 dataset only.
 - The concurrency experiment currently covers one counter-update workload and per-operation commits. It does not create deadlocks, compare isolation levels or batching strategies, or report server-side lock wait metrics.
-- The API currently runs baseline experiments only. Active job state remains in process memory, with no authentication, cancellation, or dashboard; bind it to loopback for local development. Completed reports persist locally in SQLite.
+- The API and dashboard currently run baseline experiments only. Active job state remains in process memory, with no authentication or cancellation; bind the API to loopback for local development. Completed reports persist locally in SQLite.
+- The dashboard requires the API and local dataset/database setup. It does not provide a hosted service, authentication, arbitrary SQL execution, or visualization for advanced experiment reports.
 - CI workflows are not implemented yet.
 - Results depend on dataset size, hardware, database and driver versions, and configuration. Do not generalize a local run into a universal database ranking.
 
