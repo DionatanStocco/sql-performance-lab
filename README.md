@@ -1,6 +1,7 @@
 # SQL Performance Lab
 
-[![Python](https://img.shields.io/badge/Python-3.x-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![CI](https://github.com/DionatanStocco/sql-performance-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/DionatanStocco/sql-performance-lab/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17.12-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.4.8-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
 [![Oracle Database Free](https://img.shields.io/badge/Oracle-Database%20Free-F80000?logo=oracle&logoColor=white)](https://www.oracle.com/database/free/)
@@ -9,7 +10,7 @@
 
 Two SQL queries can return the same answer and have very different costs. I’m building this project to investigate that gap: create a realistic workload, inspect what the database does, try a change, and measure whether it helped.
 
-The examples will use a fictional e-commerce system, with synthetic customers, products, orders, inventory, and payments. The goal is to make each experiment repeatable and explain the trade-offs, including cases where an optimization does not help.
+The examples use a fictional e-commerce system with synthetic customers, products, orders, inventory, and payments. Each experiment is designed to be repeatable and to explain its trade-offs, including cases where an optimization does not help.
 
 ## Table of contents
 
@@ -22,7 +23,9 @@ The examples will use a fictional e-commerce system, with synthetic customers, p
 - [Experiment catalog](#experiment-catalog)
 - [Quick start](#quick-start)
 - [Continuous integration](#continuous-integration)
+- [Changelog](CHANGELOG.md)
 - [Benchmark methodology](#benchmark-methodology)
+- [Release preparation](#release-preparation)
 - [Development roadmap](#development-roadmap)
 - [Known limitations](#known-limitations)
 - [Contributing](#contributing)
@@ -30,9 +33,9 @@ The examples will use a fictional e-commerce system, with synthetic customers, p
 
 ## Project overview
 
-SQL Performance Lab is a local, reproducible environment for exploring database performance with a synthetic e-commerce workload. It currently supports PostgreSQL, MySQL, and Oracle Database Free. Python scripts and a local REST API generate and load seeded data, run read-only query measurements, compare equivalent SQL formulations and index states, and capture estimated plans. The Oracle bulk-processing experiment also performs synthetic DML inside transactions that it rolls back.
+SQL Performance Lab is a local environment for exploring database performance with a synthetic e-commerce workload. It supports PostgreSQL, MySQL, and Oracle Database Free. Python scripts generate and load seeded data, run catalogued experiments, compare equivalent SQL formulations and index states, and capture estimated plans. The local REST API and dashboard submit baseline runs and display their saved results. The Oracle bulk-processing experiment runs synthetic DML inside transactions that it rolls back.
 
-The repository is being developed in public, one phase at a time. The CLI and local API run catalogued experiments and produce timing reports with environment metadata. The local React dashboard submits baseline jobs and displays saved measurements from the API's SQLite history.
+The repository is developed in public, one phase at a time. The CLI and local API run catalogued experiments and produce timing reports with environment metadata. The React dashboard submits baseline jobs and displays saved measurements from the API's SQLite history.
 
 ## Implementation status
 
@@ -160,9 +163,13 @@ flowchart LR
 
 ```text
 .
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── .editorconfig
 ├── .gitignore
 ├── .env.example
+├── CHANGELOG.md
 ├── compose.yaml
 ├── LICENSE
 ├── README.md
@@ -200,9 +207,6 @@ flowchart LR
 │       ├── styles.css
 │       ├── vite-env.d.ts
 │       └── types.ts
-├── .github/
-│   └── workflows/
-│       └── ci.yml
 ├── scripts/
 │   ├── benchmark.py
 │   ├── capture_execution_plan.py
@@ -255,6 +259,7 @@ Definitions live in [`experiments/baselines.json`](experiments/baselines.json), 
 
 - Git
 - Python 3.11 or newer and `pip`
+- Node.js 22.12 or newer and npm (for the dashboard)
 - Docker Desktop or Docker Engine with the Compose plugin
 - Enough local disk and memory for the selected database images and dataset size
 
@@ -429,10 +434,6 @@ npm test
 npm run build
 ```
 
-### Continuous integration
-
-GitHub Actions runs on pushes and pull requests targeting `main`. The Python job starts PostgreSQL, MySQL, and Oracle with Docker Compose, installs the pinned Python dependencies, compiles the application modules, and runs the full unittest suite. A separate dashboard job runs the frontend tests and production build. The workflow uses the development-only sample credentials from `.env.example` and tears down its database containers after the job.
-
 Run the Oracle bulk-processing experiment after loading the dataset into Oracle:
 
 ```sh
@@ -465,6 +466,10 @@ python scripts/export_comparison.py --reports results/baselines/order-status-sum
 
 The exporter checks experiment and case labels, dataset metadata, sample counts, and metric types. When a report contains multiple cases, select a shared label with `--case`. It refuses to overwrite existing exports and writes `.json`, `.csv`, and `.md` files. Comparison output is descriptive; local hardware, database settings, and cache conditions can differ.
 
+## Continuous integration
+
+GitHub Actions runs on pushes and pull requests targeting `main`. The Python job starts PostgreSQL, MySQL, and Oracle with Docker Compose, installs the pinned Python dependencies, compiles the application modules, and runs the full unittest suite. A separate dashboard job runs the frontend tests and production build. The workflow uses the development-only sample credentials from `.env.example` and tears down its database containers after the job.
+
 ## Benchmark methodology
 
 - Each benchmark opens one database connection, performs the requested warm-up runs, then records individual measured runs. Connection setup is reported separately.
@@ -481,23 +486,29 @@ The exporter checks experiment and case labels, dataset metadata, sample counts,
 - Index creation and removal are outside the measured query interval. The optimizer may choose a different access path; the execution-plan capture command records estimated plans for review.
 - Cross-database timings depend on the local machine, database versions, drivers, container settings, and cache state. Treat them as observations from one setup, not universal rankings.
 
+For a comparable rerun, keep the database image versions, experiment ID, generated dataset size and seed, measured iteration count, and warm-up count the same. Generated dataset manifests record row counts and SHA-256 file hashes. Benchmark reports record query hashes and the available database, driver, Python, and host metadata. Timings can still vary with cache state, container resources, and concurrent activity.
+
+## Release preparation
+
+Pending user-facing changes are tracked under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md). Before publishing version 1.0.0, promote the validated notes to a dated release entry, confirm CI is green for the release commit, and create the version tag and GitHub release. CI does not publish releases automatically.
+
 ## Development roadmap
 
-Phases 1–17 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
+Phases 1–18 are implemented. The project is prepared for a maintainer-reviewed 1.0.0 release.
 
-| Phase | Status | Planned work |
+| Phase | Status | Deliverable |
 | --- | --- | --- |
 | 1–13 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, index and plan experiments, advanced SQL, Oracle bulk processing, range partitioning, concurrent transactions, and cross-database report exports. |
 | 14 | Implemented | Local FastAPI service for catalogued baseline job submission, bounded execution, and job status. |
 | 15 | Implemented | Persist completed benchmark reports and expose searchable, paginated history through the API. |
 | 16 | Implemented | React and TypeScript dashboard for catalogued baseline jobs, actual report metrics, and filtered history. |
 | 17 | Implemented | API-to-SQLite history integration coverage and GitHub Actions validation for Python, all three databases, and the dashboard. |
-| 18 | Planned | Reproducibility review, final documentation, and release preparation. |
+| 18 | Implemented | Reproducibility review, corrected project documentation, changelog, and manual 1.0.0 release preparation. |
 
 ## Known limitations
 
 - The project currently targets local Docker-based development; it is not a production deployment or managed benchmark service.
-- The benchmark engine runs one query at a time and does not generate concurrent load.
+- The baseline benchmark engine runs one query at a time. Concurrent writes are covered by a separate counter contention experiment.
 - Cache state, container CPU and memory limits, and database configuration are not controlled or fully captured.
 - Plan capture currently covers one catalogued query. Plans and cost units differ between database engines; this phase captures estimated plans but not actual runtime rows or resource use.
 - Advanced SQL comparisons currently cover two catalogued query pairs. Their results and performance depend on data distribution, indexes, statistics, database configuration, and cache state.
