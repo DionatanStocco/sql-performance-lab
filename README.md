@@ -31,7 +31,7 @@ The examples will use a fictional e-commerce system, with synthetic customers, p
 
 SQL Performance Lab is a local, reproducible environment for exploring database performance with a synthetic e-commerce workload. It currently supports PostgreSQL, MySQL, and Oracle Database Free. Python scripts and a local REST API generate and load seeded data, run read-only query measurements, compare equivalent SQL formulations and index states, and capture estimated plans. The Oracle bulk-processing experiment also performs synthetic DML inside transactions that it rolls back.
 
-The repository is being developed in public, one phase at a time. The CLI and local API run catalogued experiments and produce timing reports with environment metadata. Result history and a dashboard remain planned.
+The repository is being developed in public, one phase at a time. The CLI and local API run catalogued experiments and produce timing reports with environment metadata. Completed API runs are kept in a local SQLite history; the dashboard remains planned.
 
 ## Implementation status
 
@@ -50,11 +50,12 @@ The repository is being developed in public, one phase at a time. The CLI and lo
 | Concurrent transaction and row-contention experiment | Implemented |
 | Cross-database report comparison with JSON, CSV, and Markdown exports | Implemented |
 | Local REST API for baseline experiment execution and job status/results | Implemented |
-| Persistent benchmark history and dashboard | Planned |
+| Persistent benchmark history exposed through the API | Implemented |
+| Results dashboard | Planned |
 
 ## Architecture
 
-The diagram shows the current scripts and API data flow. It excludes planned components such as the dashboard and persistent result history.
+The diagram shows the current scripts and API data flow. It excludes the planned dashboard.
 
 ```mermaid
 flowchart LR
@@ -72,6 +73,7 @@ flowchart LR
     Compare[Cross-database comparison and export script]
     API[FastAPI benchmark API]
     JobManager[Bounded in-memory job manager]
+    History[(SQLite benchmark history)]
     PlanCapture[Execution plan capture script]
     Catalogs[Experiment JSON catalogs]
     Engine[Read-only benchmark engine]
@@ -110,6 +112,7 @@ flowchart LR
     API --> JobManager
     JobManager --> Catalogs
     JobManager --> Engine
+    JobManager --> History
     Engine --> Drivers
     PlanCapture --> Drivers
     Drivers --> PostgreSQL
@@ -123,6 +126,7 @@ flowchart LR
 
 - **Python** for data generation, loading, migrations orchestration, experiment execution, and reporting.
 - **FastAPI** and **Uvicorn** for the local baseline-job API. Their versions are pinned in [`requirements.txt`](requirements.txt).
+- **SQLite** for the local history of completed API benchmark runs.
 - **PostgreSQL 17.12**, **MySQL 8.4.8**, and **Oracle Database Free 23.26.4**, run locally with [Docker Compose](compose.yaml).
 - **psycopg**, **MySQL Connector/Python**, and **python-oracledb** for Python-to-database connections. Their exact versions are pinned in [`requirements.txt`](requirements.txt).
 - **SQL** for the database-specific schemas and benchmark queries.
@@ -142,6 +146,7 @@ flowchart LR
 - Measure concurrent transactions updating one shared counter row versus worker-specific rows. Each operation commits independently; result totals are checked and the scratch table is dropped.
 - Compare compatible JSON reports from different database engines and export normalized metrics to JSON, CSV, and Markdown.
 - Submit catalogued baseline benchmark jobs through a local REST API, inspect job status, and retrieve completed reports.
+- Keep completed API reports in local SQLite and search them by database and experiment with paginated history endpoints.
 - Save detailed JSON reports under `results/`; this local output directory is ignored by Git.
 
 ## Project structure
@@ -169,6 +174,7 @@ flowchart LR
 │   └── partitioning.json
 ├── api/
 │   ├── __init__.py
+│   ├── history.py
 │   └── main.py
 ├── scripts/
 │   ├── benchmark.py
@@ -189,6 +195,7 @@ flowchart LR
     ├── test_data_generator.py
     ├── test_advanced_sql_experiments.py
     ├── test_benchmark_api.py
+    ├── test_benchmark_history.py
     ├── test_concurrency_experiment.py
     ├── test_comparison_exports.py
     ├── test_execution_plan_capture.py
@@ -371,7 +378,7 @@ Open `http://127.0.0.1:8000/docs` for the interactive API reference. `GET /healt
 }
 ```
 
-The response includes a job ID. Poll `GET /api/v1/benchmarks/{job_id}` until its status is `completed`, then retrieve the report from `GET /api/v1/benchmarks/{job_id}/result`. The API accepts only catalogued baseline experiment IDs; arbitrary SQL is not accepted. At most two jobs run at once. Jobs and results stay in memory and are lost when the API process stops.
+The response includes a job ID. Poll `GET /api/v1/benchmarks/{job_id}` until its status is `completed`, then retrieve the report from `GET /api/v1/benchmarks/{job_id}/result`. The API accepts only catalogued baseline experiment IDs; arbitrary SQL is not accepted. At most two jobs run at once. Completed reports are saved to the ignored local file `results/benchmark_history.sqlite3`. List records with `GET /api/v1/history` and fetch a full report with `GET /api/v1/history/{history_id}`. Job state is in memory and disappears when the API stops, but saved history remains available after restart.
 
 Run the Oracle bulk-processing experiment after loading the dataset into Oracle:
 
@@ -423,14 +430,13 @@ The exporter checks experiment and case labels, dataset metadata, sample counts,
 
 ## Development roadmap
 
-Phases 1–13 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
+Phases 1–15 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
 
 | Phase | Status | Planned work |
 | --- | --- | --- |
 | 1–13 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, index and plan experiments, advanced SQL, Oracle bulk processing, range partitioning, concurrent transactions, and cross-database report exports. |
-| 14 | Implemented | Local FastAPI service for catalogued baseline job submission, bounded execution, job status, and in-memory result retrieval. |
-| 14 | Planned | FastAPI service and benchmark execution management. |
-| 15 | Planned | Persist benchmark history and expose it through the API. |
+| 14 | Implemented | Local FastAPI service for catalogued baseline job submission, bounded execution, and job status. |
+| 15 | Implemented | Persist completed benchmark reports and expose searchable, paginated history through the API. |
 | 16 | Planned | React and TypeScript dashboard using actual experiment results. |
 | 17 | Planned | Automated integration tests and CI workflows. |
 | 18 | Planned | Reproducibility review, final documentation, and release preparation. |
@@ -445,7 +451,7 @@ Phases 1–13 are implemented. The remaining roadmap is planned; each item will 
 - Oracle bulk processing currently covers one catalogued experiment against `audit_logs`; trials roll back and should not run concurrently with other writers to that table.
 - The partitioning comparison currently covers one date-bounded aggregate on constraint-free copies. It does not compare partitioned-table insert cost, index designs, maintenance, or plans, and its fixed quarterly ranges suit the synthetic 2020 dataset only.
 - The concurrency experiment currently covers one counter-update workload and per-operation commits. It does not create deadlocks, compare isolation levels or batching strategies, or report server-side lock wait metrics.
-- The API currently runs baseline experiments only. Job state and results are held in process memory, with no authentication, cancellation, persisted history, or dashboard; bind it to loopback for local development.
+- The API currently runs baseline experiments only. Active job state remains in process memory, with no authentication, cancellation, or dashboard; bind it to loopback for local development. Completed reports persist locally in SQLite.
 - CI workflows are not implemented yet.
 - Results depend on dataset size, hardware, database and driver versions, and configuration. Do not generalize a local run into a universal database ranking.
 

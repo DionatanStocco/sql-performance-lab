@@ -1,10 +1,13 @@
 import threading
+import tempfile
 import time
 import unittest
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from api.main import BenchmarkRequest, JobManager, create_app
+from api.history import HistoryStore
 
 
 VALID_REQUEST = {
@@ -17,8 +20,13 @@ VALID_REQUEST = {
 
 
 class BenchmarkApiTests(unittest.TestCase):
+    def create_test_app(self, **kwargs):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        return create_app(history_store=HistoryStore(Path(temp_dir.name) / "history.sqlite3"), **kwargs)
+
     def test_health_and_experiment_catalog(self):
-        app = create_app(dataset_validator=lambda _dataset_id: None)
+        app = self.create_test_app(dataset_validator=lambda _dataset_id: None)
         with TestClient(app) as client:
             self.assertEqual({"status": "ok"}, client.get("/health").json())
             response = client.get("/api/v1/experiments")
@@ -26,7 +34,7 @@ class BenchmarkApiTests(unittest.TestCase):
             self.assertIn("order-status-summary", [item["id"] for item in response.json()["items"]])
 
     def test_request_rejects_unknown_experiment_paths_and_arbitrary_sql(self):
-        app = create_app(dataset_validator=lambda _dataset_id: None)
+        app = self.create_test_app(dataset_validator=lambda _dataset_id: None)
         with TestClient(app) as client:
             unknown = dict(VALID_REQUEST, experiment_id="missing-experiment")
             self.assertEqual(422, client.post("/api/v1/benchmarks", json=unknown).status_code)
@@ -37,9 +45,16 @@ class BenchmarkApiTests(unittest.TestCase):
 
     def test_job_submission_status_and_result(self):
         def runner(request):
-            return {"database": request.database, "summary": {"measured_iterations": request.iterations}}
+            return {
+                "database": request.database,
+                "database_version": "test-version",
+                "driver_version": "test-driver",
+                "started_at_utc": "2026-12-15T04:00:00+00:00",
+                "experiment_id": request.experiment_id,
+                "summary": {"measured_iterations": request.iterations},
+            }
 
-        app = create_app(runner=runner, dataset_validator=lambda _dataset_id: None)
+        app = self.create_test_app(runner=runner, dataset_validator=lambda _dataset_id: None)
         with TestClient(app) as client:
             response = client.post("/api/v1/benchmarks", json=VALID_REQUEST)
             self.assertEqual(202, response.status_code)
@@ -52,9 +67,15 @@ class BenchmarkApiTests(unittest.TestCase):
                     break
                 time.sleep(0.01)
             self.assertEqual("completed", status_response.json()["status"])
+            history_id = status_response.json()["history_id"]
+            self.assertIsNotNone(history_id)
             result = client.get("/api/v1/benchmarks/" + job_id + "/result")
             self.assertEqual(200, result.status_code)
             self.assertEqual("postgres", result.json()["database"])
+            history = client.get("/api/v1/history?database=postgres&experiment_id=order-status-summary")
+            self.assertEqual(history_id, history.json()["items"][0]["id"])
+            detail = client.get("/api/v1/history/" + history_id)
+            self.assertEqual(result.json(), detail.json())
             self.assertEqual(404, client.get("/api/v1/benchmarks/unknown").status_code)
 
     def test_worker_capacity_rejects_extra_submissions(self):
@@ -67,7 +88,7 @@ class BenchmarkApiTests(unittest.TestCase):
             return {"ok": True}
 
         manager = JobManager(slow_runner, max_in_flight=1)
-        app = create_app(runner=slow_runner, dataset_validator=lambda _dataset_id: None, job_manager=manager)
+        app = self.create_test_app(runner=slow_runner, dataset_validator=lambda _dataset_id: None, job_manager=manager)
         try:
             with TestClient(app) as client:
                 response = client.post("/api/v1/benchmarks", json=VALID_REQUEST)

@@ -12,9 +12,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from api.history import HistoryStore
 from scripts.benchmark import BenchmarkError, load_env, run_benchmark
 from scripts.load_data import read_manifest
 from scripts.run_baselines import PROJECT_ROOT, load_catalog, verify_dataset_loaded
@@ -44,6 +45,7 @@ class JobView(BaseModel):
     created_at: str
     started_at: Optional[str] = None
     finished_at: Optional[str] = None
+    history_id: Optional[str] = None
     request: BenchmarkRequest
     error: Optional[str] = None
 
@@ -57,10 +59,12 @@ class JobManager:
         *,
         max_in_flight: int = MAX_IN_FLIGHT_JOBS,
         max_retained: int = MAX_RETAINED_JOBS,
+        history_store: Optional[HistoryStore] = None,
     ) -> None:
         self._runner = runner
         self._max_in_flight = max_in_flight
         self._max_retained = max_retained
+        self._history_store = history_store
         self._lock = threading.Lock()
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._order = []
@@ -81,6 +85,7 @@ class JobManager:
                 "finished_at": None,
                 "request": request.model_dump(),
                 "result": None,
+                "history_id": None,
                 "error": None,
             }
             self._jobs[job_id] = job
@@ -98,6 +103,7 @@ class JobManager:
             job["started_at"] = datetime.now(timezone.utc).isoformat()
         try:
             result = self._runner(request)
+            history_id = self._history_store.save(result) if self._history_store is not None else None
         except Exception as error:
             message = "%s: %s" % (type(error).__name__, str(error).replace("\r", " ").replace("\n", " "))
             with self._lock:
@@ -111,6 +117,7 @@ class JobManager:
             job = self._jobs.get(job_id)
             if job is not None:
                 job["status"] = "completed"
+                job["history_id"] = history_id
                 job["result"] = result
                 job["finished_at"] = datetime.now(timezone.utc).isoformat()
 
@@ -130,7 +137,10 @@ class JobManager:
 
     @staticmethod
     def _public_view(job: Dict[str, Any]) -> Dict[str, Any]:
-        return {key: job[key] for key in ("id", "status", "created_at", "started_at", "finished_at", "request", "error")}
+        return {
+            key: job[key]
+            for key in ("id", "status", "created_at", "started_at", "finished_at", "history_id", "request", "error")
+        }
 
     def get(self, job_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -142,7 +152,11 @@ class JobManager:
             job = self._jobs.get(job_id)
             if job is None or job["status"] != "completed":
                 return None
-            return job["result"]
+            history_id = job.get("history_id")
+            result = job.get("result")
+        if history_id and self._history_store is not None:
+            return self._history_store.get_run(history_id)
+        return result
 
     def close(self) -> None:
         self._executor.shutdown(wait=True, cancel_futures=False)
@@ -191,13 +205,18 @@ def create_app(
     runner: Optional[Callable[[BenchmarkRequest], Dict[str, Any]]] = None,
     dataset_validator: Optional[Callable[[str], None]] = None,
     job_manager: Optional[JobManager] = None,
+    history_store: Optional[HistoryStore] = None,
 ) -> FastAPI:
-    manager = job_manager or JobManager(runner or execute_baseline)
+    store = history_store or HistoryStore()
+    manager = job_manager or JobManager(runner or execute_baseline, history_store=store)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        yield
-        manager.close()
+        store.initialize()
+        try:
+            yield
+        finally:
+            manager.close()
 
     app = FastAPI(
         title="SQL Performance Lab API",
@@ -206,6 +225,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.job_manager = manager
+    app.state.history_store = store
     validate_dataset_id = dataset_validator or validate_dataset
 
     @app.get("/health", tags=["service"])
@@ -252,6 +272,31 @@ def create_app(
             raise HTTPException(status_code=409, detail="Benchmark job has not completed.")
         result = manager.get_result(job_id)
         return result or {}
+
+    @app.get("/api/v1/history", tags=["history"])
+    def benchmark_history(
+        limit: int = Query(default=20, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+        database: Optional[DatabaseName] = Query(default=None),
+        experiment_id: Optional[str] = Query(default=None, min_length=1, max_length=80, pattern=r"^[a-z][a-z0-9-]*$"),
+    ) -> Dict[str, Any]:
+        return {
+            "items": store.list_runs(
+                limit=limit,
+                offset=offset,
+                database=database,
+                experiment_id=experiment_id,
+            ),
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @app.get("/api/v1/history/{run_id}", tags=["history"])
+    def benchmark_history_detail(run_id: str) -> Dict[str, Any]:
+        report = store.get_run(run_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail="Benchmark history record not found.")
+        return report
 
     return app
 
