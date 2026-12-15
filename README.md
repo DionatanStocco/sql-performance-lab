@@ -490,7 +490,7 @@ For a comparable rerun, keep the database image versions, experiment ID, generat
 
 ## Release preparation
 
-Pending user-facing changes are tracked under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md). Before publishing version 1.0.0, promote the validated notes to a dated release entry, confirm CI is green for the release commit, and create the version tag and GitHub release. CI does not publish releases automatically.
+The API metadata and dashboard package are set to `1.0.0`, and the release notes are dated in [`CHANGELOG.md`](CHANGELOG.md). Before publication, confirm CI is green for the release commit and create the `v1.0.0` tag and GitHub release. CI does not publish releases automatically.
 
 ## Development roadmap
 

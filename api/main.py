@@ -221,7 +221,7 @@ def create_app(
     app = FastAPI(
         title="SQL Performance Lab API",
         description="Start and inspect catalogued local baseline benchmark jobs.",
-        version="0.1.0",
+        version="1.0.0",
         lifespan=lifespan,
     )
     app.state.job_manager = manager

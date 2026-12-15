@@ -1,8 +1,10 @@
 # Changelog
 
-Notable project changes are recorded here. Features remain under `Unreleased` until the corresponding version is published.
+Notable project changes are recorded here. The 1.0.0 notes and version metadata are prepared; the GitHub release is not published yet.
 
 ## Unreleased
+
+## [1.0.0] - 2026-12-15
 
 ### Added
 

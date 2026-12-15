@@ -29,6 +29,7 @@ class BenchmarkApiTests(unittest.TestCase):
         app = self.create_test_app(dataset_validator=lambda _dataset_id: None)
         with TestClient(app) as client:
             self.assertEqual({"status": "ok"}, client.get("/health").json())
+            self.assertEqual("1.0.0", client.get("/openapi.json").json()["info"]["version"])
             response = client.get("/api/v1/experiments")
             self.assertEqual(200, response.status_code)
             self.assertIn("order-status-summary", [item["id"] for item in response.json()["items"]])
