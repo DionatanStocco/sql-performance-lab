@@ -1,0 +1,12 @@
+[
+  {
+    "id": "orders-by-quarter",
+    "title": "Quarterly order range partitioning",
+    "problem": "Date-bounded reporting scans order rows outside the requested time window.",
+    "hypothesis": "Range partitioning on ordered_at can reduce rows visited when the optimizer prunes partitions for a bounded date query.",
+    "partition_column": "ordered_at",
+    "query_start": "2020-07-01 00:00:00",
+    "query_end": "2020-10-01 00:00:00",
+    "partition_bounds": ["2020-04-01", "2020-07-01", "2020-10-01", "2021-01-01"]
+  }
+]

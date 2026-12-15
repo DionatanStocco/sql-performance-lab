@@ -46,6 +46,7 @@ The repository is being developed in public, one phase at a time. Implemented to
 | Database-specific estimated execution-plan capture | Implemented |
 | Advanced SQL formulation experiments with result checks | Implemented |
 | Oracle row-by-row versus bulk PL/SQL experiment | Implemented |
+| Range partitioning experiment on PostgreSQL, MySQL, and Oracle | Implemented |
 | REST API, result history, and dashboard | Planned |
 
 ## Architecture
@@ -63,6 +64,7 @@ flowchart LR
     Loader[CSV loader]
     Experiments[Baseline, index, and advanced SQL runners]
     OracleBulk[Oracle PL/SQL bulk experiment runner]
+    Partitioning[Range partition experiment runner]
     PlanCapture[Execution plan capture script]
     Catalogs[Experiment JSON catalogs]
     Engine[Read-only benchmark engine]
@@ -87,6 +89,11 @@ flowchart LR
     Experiments --> PlanCapture
     OracleBulk --> Oracle
     OracleBulk --> Reports
+    Partitioning --> Engine
+    Partitioning --> PostgreSQL
+    Partitioning --> MySQL
+    Partitioning --> Oracle
+    Partitioning --> Reports
     Engine --> Drivers
     PlanCapture --> Drivers
     Drivers --> PostgreSQL
@@ -114,6 +121,7 @@ flowchart LR
 - Run catalogued baseline workloads, compare a query with and without its composite index, and compare advanced SQL formulations. Result equivalence is checked before the advanced queries are timed.
 - Capture native estimated plans with and without the catalogued index using PostgreSQL `EXPLAIN (FORMAT JSON)`, MySQL `EXPLAIN FORMAT=JSON`, and Oracle `DBMS_XPLAN`.
 - Compare Oracle row-by-row audit inserts with bounded `BULK COLLECT` and `FORALL`. Each trial rolls back its synthetic audit rows.
+- Compare a date-bounded aggregate on an unpartitioned copy of `orders` and a range-partitioned copy across all three databases. The runner verifies equivalent results and drops its temporary tables.
 - Save detailed JSON reports under `results/`; this local output directory is ignored by Git.
 
 ## Project structure
@@ -136,7 +144,8 @@ flowchart LR
 │   ├── advanced_sql.json
 │   ├── baselines.json
 │   ├── indexes.json
-│   └── oracle_bulk.json
+│   ├── oracle_bulk.json
+│   └── partitioning.json
 ├── scripts/
 │   ├── benchmark.py
 │   ├── capture_execution_plan.py
@@ -146,7 +155,8 @@ flowchart LR
 │   ├── run_advanced_experiment.py
 │   ├── run_baselines.py
 │   ├── run_index_experiment.py
-│   └── run_oracle_bulk_experiment.py
+│   ├── run_oracle_bulk_experiment.py
+│   └── run_partition_experiment.py
 └── tests/
     ├── test_baseline_experiments.py
     ├── test_benchmark_engine.py
@@ -155,6 +165,7 @@ flowchart LR
     ├── test_execution_plan_capture.py
     ├── test_index_experiments.py
     ├── test_oracle_bulk_experiment.py
+    ├── test_partitioning_experiment.py
     └── test_schema_migrations.py
 ```
 
@@ -169,8 +180,9 @@ flowchart LR
 | `fulfilled-customer-semijoin` | `JOIN DISTINCT` versus `EXISTS` | Return customers with fulfilled orders without duplicate customer rows. |
 | `fulfilled-order-latest-event` | Correlated `MAX` versus grouped `LEFT JOIN` | Find each fulfilled order's latest transaction event. |
 | `fulfilled-order-audit-insert` | Oracle row-by-row insert versus `BULK COLLECT` and `FORALL` | Insert a synthetic audit row for every fulfilled order, then roll back each trial. |
+| `orders-by-quarter` | Heap table versus quarterly range partitioning | Compare a July–September order status aggregate using temporary copies without keys or indexes. |
 
-Definitions live in [`experiments/baselines.json`](experiments/baselines.json), [`experiments/indexes.json`](experiments/indexes.json), [`experiments/advanced_sql.json`](experiments/advanced_sql.json), and [`experiments/oracle_bulk.json`](experiments/oracle_bulk.json). Index and plan experiments temporarily change one local index and restore its original presence state when they finish.
+Definitions live in [`experiments/baselines.json`](experiments/baselines.json), [`experiments/indexes.json`](experiments/indexes.json), [`experiments/advanced_sql.json`](experiments/advanced_sql.json), [`experiments/oracle_bulk.json`](experiments/oracle_bulk.json), and [`experiments/partitioning.json`](experiments/partitioning.json). Index and plan experiments temporarily change one local index and restore its original presence state when they finish.
 
 ## Quick start
 
@@ -316,6 +328,14 @@ python scripts/run_oracle_bulk_experiment.py --experiment fulfilled-order-audit-
 
 The experiment compares row-by-row inserts with a 500-row `BULK COLLECT`/`FORALL` batch. It verifies the exact order-ID results before timing, inserts only synthetic rows into `audit_logs`, and rolls each invocation back. Do not run it concurrently with other writers to `audit_logs`. Reports are saved under `results/oracle-bulk/`.
 
+Compare quarterly range partitioning on PostgreSQL, MySQL, or Oracle:
+
+```sh
+python scripts/run_partition_experiment.py --database postgres --experiment orders-by-quarter --data data/generated/orders-10000-seed-42 --iterations 30 --warmups 5
+```
+
+The runner measures query execution and fetch time only; temporary-table creation and data copy are reported separately. It removes its uniquely named temporary tables after execution. MySQL does not support foreign keys on partitioned tables, so this experiment uses a constraint-free copy of `orders`.
+
 ## Benchmark methodology
 
 - Each benchmark opens one database connection, performs the requested warm-up runs, then records individual measured runs. Connection setup is reported separately.
@@ -324,6 +344,7 @@ The experiment compares row-by-row inserts with a 500-row `BULK COLLECT`/`FORALL
 - Reports include database and driver versions, Python version, query hash, dataset metadata when supplied, individual timings, row counts, minimum, maximum, mean, median, P95, P99, and throughput.
 - The advanced SQL runner compares full result sets before timing either query and records hashes and row counts for the equivalence check.
 - The Oracle PL/SQL experiment includes the PL/SQL call and OUT bind retrieval in its timing, but excludes connection setup and rollback. Rows processed per second is reported separately from result-fetch throughput.
+- The partitioning experiment copies `orders` into temporary heap and quarterly range-partitioned tables. Copy and DDL time are reported separately and excluded from query measurements; the runner checks result equivalence before timing.
 - Percentiles use the nearest-rank method. Fewer than 30 iterations are flagged as descriptive only.
 - Warm-ups can affect database caches. Cache conditions are reported as uncontrolled; the CLI does not capture container resource limits or database configuration.
 - Index creation and removal are outside the measured query interval. The optimizer may choose a different access path; the execution-plan capture command records estimated plans for review.
@@ -331,12 +352,11 @@ The experiment compares row-by-row inserts with a 500-row `BULK COLLECT`/`FORALL
 
 ## Development roadmap
 
-Phases 1–10 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
+Phases 1–11 are implemented. The remaining roadmap is planned; each item will be developed and validated in a separate phase.
 
 | Phase | Status | Planned work |
 | --- | --- | --- |
-| 1–10 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, index and plan experiments, advanced SQL, and Oracle bulk processing. |
-| 11 | Planned | Partitioning experiments where database edition support allows. |
+| 1–11 | Implemented | Repository foundation, databases, schemas, data generation, benchmark engine, baselines, index and plan experiments, advanced SQL, Oracle bulk processing, and range partitioning. |
 | 12 | Planned | Transaction, concurrency, and lock experiments. |
 | 13 | Planned | Cross-database reports and exports. |
 | 14 | Planned | FastAPI service and benchmark execution management. |
@@ -353,6 +373,7 @@ Phases 1–10 are implemented. The remaining roadmap is planned; each item will 
 - Plan capture currently covers one catalogued query. Plans and cost units differ between database engines; this phase captures estimated plans but not actual runtime rows or resource use.
 - Advanced SQL comparisons currently cover two catalogued query pairs. Their results and performance depend on data distribution, indexes, statistics, database configuration, and cache state.
 - Oracle bulk processing currently covers one catalogued experiment against `audit_logs`; trials roll back and should not run concurrently with other writers to that table.
+- The partitioning comparison currently covers one date-bounded aggregate on constraint-free copies. It does not compare partitioned-table insert cost, index designs, maintenance, or plans, and its fixed quarterly ranges suit the synthetic 2020 dataset only.
 - The REST API, persisted result history, dashboard, and CI workflows are not implemented yet.
 - Results depend on dataset size, hardware, database and driver versions, and configuration. Do not generalize a local run into a universal database ranking.
 
