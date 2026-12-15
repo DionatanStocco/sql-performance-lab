@@ -37,6 +37,7 @@ class BenchmarkRequest(BaseModel):
     dataset_id: str = Field(min_length=1, max_length=100, pattern=DATASET_ID_PATTERN)
     iterations: int = Field(default=30, ge=1, le=1000)
     warmups: int = Field(default=5, ge=0, le=100)
+    timeout_ms: int = Field(default=30_000, ge=0, le=600_000)
 
 
 class JobView(BaseModel):
@@ -190,6 +191,7 @@ def execute_baseline(request: BenchmarkRequest) -> Dict[str, Any]:
         values,
         iterations=request.iterations,
         warmups=request.warmups,
+        timeout_ms=request.timeout_ms,
         query_label=experiment["id"],
         dataset_size=int(manifest["requested_orders"]),
         dataset_seed=int(manifest["seed"]),

@@ -1,8 +1,17 @@
 # Changelog
 
-Notable project changes are recorded here. The 1.0.0 notes and version metadata are prepared; the GitHub release is not published yet.
+Notable project changes are recorded here. Version `1.0.0` was published on 2026-12-15; unreleased changes are listed separately below.
 
 ## Unreleased
+
+### Changed
+
+- Corrected the README and changelog to reflect the published `v1.0.0` release.
+- Added committed reports and case studies for locally executed experiments.
+- Added sample standard deviation to baseline timing summaries and dashboard details.
+- Corrected benchmark report timestamps to record the start of measurement setup.
+- Added configurable query timeouts to the common benchmark, baseline API, index, and advanced SQL paths.
+- Added timestamp and standard deviation regression tests, plus documented benchmark artifacts.
 
 ## [1.0.0] - 2026-12-15
 

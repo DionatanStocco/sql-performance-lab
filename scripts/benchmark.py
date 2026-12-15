@@ -150,19 +150,47 @@ def open_connection(database: str, values: Dict[str, str]) -> Tuple[Any, str, st
     raise BenchmarkError("Unsupported database: %s" % database)
 
 
-def begin_read_only(database: str, connection: Any, cursor: Any) -> None:
+def configure_statement_timeout(database: str, connection: Any, timeout_ms: Optional[int]) -> None:
+    if timeout_ms is None:
+        return
+    if timeout_ms < 0:
+        raise BenchmarkError("timeout_ms must be zero or greater.")
+    if database == "mysql":
+        cursor = connection.cursor()
+        try:
+            cursor.execute("SET SESSION max_execution_time = %d" % timeout_ms)
+        finally:
+            cursor.close()
+    elif database == "oracle":
+        connection.call_timeout = timeout_ms
+
+
+def begin_read_only(
+    database: str,
+    connection: Any,
+    cursor: Any,
+    timeout_ms: Optional[int] = None,
+) -> None:
     if database == "postgres":
         cursor.execute("BEGIN READ ONLY")
+        if timeout_ms is not None:
+            cursor.execute("SET LOCAL statement_timeout = %d" % timeout_ms)
     elif database == "mysql":
         connection.start_transaction(readonly=True)
     else:
         cursor.execute("SET TRANSACTION READ ONLY")
 
 
-def execute_once(database: str, connection: Any, sql: str) -> Tuple[float, int]:
+def execute_once(
+    database: str,
+    connection: Any,
+    sql: str,
+    *,
+    timeout_ms: Optional[int] = None,
+) -> Tuple[float, int]:
     cursor = connection.cursor()
     try:
-        begin_read_only(database, connection, cursor)
+        begin_read_only(database, connection, cursor, timeout_ms)
         started = time.perf_counter_ns()
         cursor.execute(sql)
         rows_returned = 0
@@ -201,6 +229,7 @@ def summarize(samples_ms: Sequence[float], rows_returned: Sequence[int]) -> Dict
         "min_ms": round(min(samples_ms), 4),
         "max_ms": round(max(samples_ms), 4),
         "mean_ms": round(statistics.mean(samples_ms), 4),
+        "standard_deviation_ms": round(statistics.stdev(samples_ms), 4) if len(samples_ms) > 1 else None,
         "median_ms": round(statistics.median(samples_ms), 4),
         "p95_ms": round(nearest_rank_percentile(samples_ms, 95), 4),
         "p99_ms": round(nearest_rank_percentile(samples_ms, 99), 4),
@@ -221,24 +250,28 @@ def run_benchmark(
     dataset_size: Optional[int] = None,
     dataset_seed: Optional[int] = None,
     notes: Optional[str] = None,
+    timeout_ms: Optional[int] = 30_000,
 ) -> Dict[str, Any]:
     if iterations < 1:
         raise BenchmarkError("iterations must be greater than zero.")
     if warmups < 0:
         raise BenchmarkError("warmups must be zero or greater.")
+    if timeout_ms is not None and timeout_ms < 0:
+        raise BenchmarkError("timeout_ms must be zero or greater.")
     sql = validate_query(sql)
 
+    started_at_utc = datetime.now(timezone.utc).isoformat()
     connection_started = time.perf_counter_ns()
     connection, server_version, driver_version = open_connection(database, values)
-    connection_setup_ms = (time.perf_counter_ns() - connection_started) / 1_000_000
-
     try:
+        configure_statement_timeout(database, connection, timeout_ms)
+        connection_setup_ms = (time.perf_counter_ns() - connection_started) / 1_000_000
         for _ in range(warmups):
-            execute_once(database, connection, sql)
+            execute_once(database, connection, sql, timeout_ms=timeout_ms)
 
         measured_runs: List[Dict[str, Any]] = []
         for _ in range(iterations):
-            elapsed_ms, row_count = execute_once(database, connection, sql)
+            elapsed_ms, row_count = execute_once(database, connection, sql, timeout_ms=timeout_ms)
             measured_runs.append({"elapsed_ms": round(elapsed_ms, 4), "rows_returned": row_count})
     except BenchmarkError:
         raise
@@ -255,7 +288,7 @@ def run_benchmark(
     rows_returned = [run["rows_returned"] for run in measured_runs]
     report: Dict[str, Any] = {
         "report_version": 1,
-        "started_at_utc": datetime.now(timezone.utc).isoformat(),
+        "started_at_utc": started_at_utc,
         "database": database,
         "database_version": server_version,
         "driver_version": driver_version,
@@ -264,6 +297,14 @@ def run_benchmark(
         "query_sha256": hashlib.sha256(sql.encode("utf-8")).hexdigest(),
         "connection_setup_ms": round(connection_setup_ms, 4),
         "warmup_iterations": warmups,
+        "statement_timeout_ms": timeout_ms,
+        "statement_timeout_scope": (
+            None if timeout_ms in (None, 0) else {
+                "postgres": "Server-side statement timeout within each read-only transaction.",
+                "mysql": "Server max_execution_time for each read-only SELECT.",
+                "oracle": "python-oracledb call timeout per database round trip.",
+            }[database]
+        ),
         "cache_condition": "Uncontrolled; warm-up runs may affect database caches.",
         "sample_size_note": (
             None
@@ -306,6 +347,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dataset-size", type=positive_int, help="Optional dataset size to include in the report.")
     parser.add_argument("--dataset-seed", type=int, help="Optional dataset seed to include in the report.")
     parser.add_argument("--notes", help="Optional note about configuration or cache conditions.")
+    parser.add_argument("--timeout-ms", type=nonnegative_int, default=30_000,
+                        help="Per-statement timeout in milliseconds (default: 30000; 0 disables).")
     parser.add_argument("--output", type=Path, help="Write JSON report to a new file; existing files are not overwritten.")
     return parser
 
@@ -329,6 +372,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             dataset_size=args.dataset_size,
             dataset_seed=args.dataset_seed,
             notes=args.notes,
+            timeout_ms=args.timeout_ms,
         )
         rendered = json.dumps(report, indent=2, sort_keys=True)
         if args.output:

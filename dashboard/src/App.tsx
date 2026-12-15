@@ -134,13 +134,13 @@ function App() {
             <div className="panel-heading"><div><div className="eyebrow">MEASUREMENT DETAILS</div><h2 id="results-title">{selected ? selected.experiment_title : "Latest result"}</h2></div>{selected && <span className="db-pill">{selected.database}</span>}</div>
             {!selected ? <div className="empty-result"><div className="empty-icon">⌁</div><h3>No result selected</h3><p>Run a benchmark or choose a saved run from history to inspect its measurements.</p><div className="empty-rule" /></div> : <>
               <div className="result-meta"><span>{selected.database_version}</span><span>{formatNumber(selected.dataset_size, 0)} orders · seed {selected.dataset_seed ?? "—"}</span><span>{formatTimestamp(selected.started_at_utc)}</span></div>
-              <div className="metric-grid"><Metric label="Median" value={formatNumber(selected.summary.median_ms, 3)} unit="ms" accent /><Metric label="Mean" value={formatNumber(selected.summary.mean_ms, 3)} unit="ms" /><Metric label="P95" value={formatNumber(selected.summary.p95_ms, 3)} unit="ms" /><Metric label="Executions / sec" value={formatNumber(selected.summary.executions_per_second, 1)} /></div>
+              <div className="metric-grid"><Metric label="Median" value={formatNumber(selected.summary.median_ms, 3)} unit="ms" accent /><Metric label="Mean" value={formatNumber(selected.summary.mean_ms, 3)} unit="ms" /><Metric label="Std deviation" value={formatNumber(selected.summary.standard_deviation_ms, 3)} unit="ms" /><Metric label="P95" value={formatNumber(selected.summary.p95_ms, 3)} unit="ms" /><Metric label="Executions / sec" value={formatNumber(selected.summary.executions_per_second, 1)} /></div>
               <div className="chart-heading"><div><b>Measured iterations</b><span>Client elapsed time · milliseconds</span></div><small>{selected.runs.length} samples</small></div>
               <div className="bar-chart" role="img" aria-label={`Elapsed time for ${selected.runs.length} measured iterations`}>
                 {selected.runs.map((run, index) => <div className="bar-wrap" key={`${index}-${run.elapsed_ms}`} title={`Run ${index + 1}: ${formatNumber(run.elapsed_ms, 3)} ms`}><div className={`bar ${run.elapsed_ms >= selected.summary.p95_ms ? "bar-tail" : ""}`} style={{ height: `${barHeight(run.elapsed_ms, maxRun)}%` }} /><span className="bar-index">{index + 1}</span></div>)}
               </div>
               <div className="result-foot"><span>{formatNumber(selected.summary.measured_iterations, 0)} measured · {formatNumber(selected.warmup_iterations, 0)} warmups</span><span>{formatNumber(selected.summary.total_rows_returned, 0)} rows returned</span></div>
-              <p className="timing-note">{selected.timing_scope} Cache: {selected.cache_condition}</p>
+              <p className="timing-note">{selected.timing_scope} Timeout: {formatNumber(selected.statement_timeout_ms, 0)} ms ({selected.statement_timeout_scope ?? "scope not recorded"}). Cache: {selected.cache_condition}</p>
             </>}
           </section>
         </div>

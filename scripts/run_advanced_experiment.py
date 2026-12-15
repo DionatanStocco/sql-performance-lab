@@ -17,6 +17,7 @@ if __package__ in (None, ""):
 from scripts.benchmark import (  # noqa: E402
     BenchmarkError,
     begin_read_only,
+    configure_statement_timeout,
     load_env,
     open_connection,
     run_benchmark,
@@ -63,11 +64,19 @@ def normalize_value(value: Any) -> Any:
     return value
 
 
-def fetch_result(database: str, values: Dict[str, str], sql: str) -> Tuple[List[Any], str]:
+def fetch_result(
+    database: str,
+    values: Dict[str, str],
+    sql: str,
+    *,
+    timeout_ms: Optional[int] = 30_000,
+) -> Tuple[List[Any], str]:
     connection, _server_version, _driver_version = open_connection(database, values)
-    cursor = connection.cursor()
+    cursor = None
     try:
-        begin_read_only(database, connection, cursor)
+        configure_statement_timeout(database, connection, timeout_ms)
+        cursor = connection.cursor()
+        begin_read_only(database, connection, cursor, timeout_ms)
         cursor.execute(validate_query(sql))
         rows = [normalize_value(row) for row in cursor.fetchall()]
         digest = hashlib.sha256(
@@ -83,9 +92,12 @@ def fetch_result(database: str, values: Dict[str, str], sql: str) -> Tuple[List[
             error,
         )) from error
     finally:
-        connection.rollback()
-        cursor.close()
-        connection.close()
+        try:
+            connection.rollback()
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
 
 
 def compare_results(baseline_rows: List[Any], baseline_hash: str, optimized_rows: List[Any], optimized_hash: str) -> None:
@@ -122,9 +134,14 @@ def run_experiment(
     iterations: int,
     warmups: int,
     notes: Optional[str],
+    timeout_ms: int = 30_000,
 ) -> Dict[str, Any]:
-    baseline_rows, baseline_hash = fetch_result(database, values, experiment["baseline_sql"])
-    candidate_rows, candidate_hash = fetch_result(database, values, experiment["candidate_sql"])
+    baseline_rows, baseline_hash = fetch_result(
+        database, values, experiment["baseline_sql"], timeout_ms=timeout_ms
+    )
+    candidate_rows, candidate_hash = fetch_result(
+        database, values, experiment["candidate_sql"], timeout_ms=timeout_ms
+    )
     compare_results(baseline_rows, baseline_hash, candidate_rows, candidate_hash)
 
     metadata = {
@@ -139,6 +156,7 @@ def run_experiment(
         iterations=iterations,
         warmups=warmups,
         query_label=experiment["id"] + ":" + experiment["baseline_label"],
+        timeout_ms=timeout_ms,
         **metadata,
     )
     candidate_report = run_benchmark(
@@ -148,6 +166,7 @@ def run_experiment(
         iterations=iterations,
         warmups=warmups,
         query_label=experiment["id"] + ":" + experiment["candidate_label"],
+        timeout_ms=timeout_ms,
         **metadata,
     )
     return {
@@ -172,6 +191,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--data", type=Path, required=True, help="Loaded dataset directory used for report metadata.")
     parser.add_argument("--iterations", type=positive_int, default=30)
     parser.add_argument("--warmups", type=nonnegative_int, default=5)
+    parser.add_argument("--timeout-ms", type=nonnegative_int, default=30_000,
+                        help="Per-statement timeout in milliseconds (default: 30000; 0 disables).")
     parser.add_argument("--notes", help="Optional measurement conditions or limitations.")
     args = parser.parse_args(argv)
 
@@ -188,6 +209,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             iterations=args.iterations,
             warmups=args.warmups,
             notes=args.notes,
+            timeout_ms=args.timeout_ms,
         )
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         output_path = PROJECT_ROOT / "results" / "advanced-sql" / (

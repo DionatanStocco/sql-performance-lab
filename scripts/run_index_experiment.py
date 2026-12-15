@@ -17,7 +17,9 @@ if __package__ in (None, ""):
 from scripts.benchmark import (  # noqa: E402
     BenchmarkError,
     begin_read_only,
+    configure_statement_timeout,
     load_env,
+    nonnegative_int,
     open_connection,
     run_benchmark,
     write_report,
@@ -109,19 +111,30 @@ def normalize_result(value: Any) -> Any:
     return value
 
 
-def fetch_result(database: str, values: Dict[str, str], sql: str) -> Tuple[List[Any], str]:
+def fetch_result(
+    database: str,
+    values: Dict[str, str],
+    sql: str,
+    *,
+    timeout_ms: Optional[int] = 30_000,
+) -> Tuple[List[Any], str]:
     connection, _server_version, _driver_version = open_connection(database, values)
-    cursor = connection.cursor()
+    cursor = None
     try:
-        begin_read_only(database, connection, cursor)
+        configure_statement_timeout(database, connection, timeout_ms)
+        cursor = connection.cursor()
+        begin_read_only(database, connection, cursor, timeout_ms)
         cursor.execute(sql)
         rows = [normalize_result(row) for row in cursor.fetchall()]
         serialized = json.dumps(rows, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
         return rows, hashlib.sha256(serialized.encode("utf-8")).hexdigest()
     finally:
-        connection.rollback()
-        cursor.close()
-        connection.close()
+        try:
+            connection.rollback()
+        finally:
+            if cursor is not None:
+                cursor.close()
+            connection.close()
 
 
 def positive_int(value: str) -> int:
@@ -143,7 +156,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--experiment", choices=tuple(item["id"] for item in catalog), required=True)
     parser.add_argument("--data", type=Path, required=True, help="Loaded dataset directory used for report metadata.")
     parser.add_argument("--iterations", type=positive_int, default=30)
-    parser.add_argument("--warmups", type=int, default=5)
+    parser.add_argument("--warmups", type=nonnegative_int, default=5)
+    parser.add_argument("--timeout-ms", type=nonnegative_int, default=30_000,
+                        help="Per-statement timeout in milliseconds (default: 30000; 0 disables).")
     parser.add_argument("--notes", help="Optional measurement conditions or limitations.")
     args = parser.parse_args(argv)
 
@@ -161,7 +176,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         state_known = True
 
         set_index_present(args.database, values, experiment, False)
-        unindexed_rows, unindexed_hash = fetch_result(args.database, values, experiment["sql"])
+        unindexed_rows, unindexed_hash = fetch_result(
+            args.database, values, experiment["sql"], timeout_ms=args.timeout_ms
+        )
         unindexed_report = run_benchmark(
             args.database,
             experiment["sql"],
@@ -172,10 +189,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             dataset_size=int(manifest["requested_orders"]),
             dataset_seed=int(manifest["seed"]),
             notes=args.notes,
+            timeout_ms=args.timeout_ms,
         )
 
         set_index_present(args.database, values, experiment, True)
-        indexed_rows, indexed_hash = fetch_result(args.database, values, experiment["sql"])
+        indexed_rows, indexed_hash = fetch_result(
+            args.database, values, experiment["sql"], timeout_ms=args.timeout_ms
+        )
         if unindexed_hash != indexed_hash or unindexed_rows != indexed_rows:
             raise ValueError("Query results changed after creating the index; comparison report was not written.")
         indexed_report = run_benchmark(
@@ -188,6 +208,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             dataset_size=int(manifest["requested_orders"]),
             dataset_seed=int(manifest["seed"]),
             notes=args.notes,
+            timeout_ms=args.timeout_ms,
         )
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         output_dir = PROJECT_ROOT / "results" / "indexes"

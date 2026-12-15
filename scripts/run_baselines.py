@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Sequence
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.benchmark import BenchmarkError, load_env, open_connection, run_benchmark, write_report
+from scripts.benchmark import BenchmarkError, load_env, nonnegative_int, open_connection, run_benchmark, write_report
 from scripts.load_data import TABLES, read_manifest
 
 
@@ -70,6 +70,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--data", type=Path, required=True, help="Loaded dataset directory used for report metadata.")
     parser.add_argument("--iterations", type=positive_int, default=30)
     parser.add_argument("--warmups", type=int, default=5)
+    parser.add_argument("--timeout-ms", type=nonnegative_int, default=30_000,
+                        help="Per-statement timeout in milliseconds (default: 30000; 0 disables).")
     parser.add_argument("--notes", help="Optional measurement conditions or limitations.")
     args = parser.parse_args(argv)
 
@@ -84,6 +86,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             values,
             iterations=args.iterations,
             warmups=args.warmups,
+            timeout_ms=args.timeout_ms,
             query_label=experiment["id"],
             dataset_size=int(manifest["requested_orders"]),
             dataset_seed=int(manifest["seed"]),

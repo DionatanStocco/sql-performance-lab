@@ -18,6 +18,7 @@ export interface BenchmarkSummary {
   min_ms: number;
   max_ms: number;
   mean_ms: number;
+  standard_deviation_ms?: number | null;
   median_ms: number;
   p95_ms: number;
   p99_ms: number;
@@ -41,6 +42,8 @@ export interface BenchmarkReport {
   dataset_size: number | null;
   dataset_seed: number | null;
   warmup_iterations: number;
+  statement_timeout_ms?: number | null;
+  statement_timeout_scope?: string | null;
   summary: BenchmarkSummary;
   runs: BenchmarkRun[];
   timing_scope: string;

@@ -15,6 +15,8 @@ The examples use a fictional e-commerce system with synthetic customers, product
 ## Table of contents
 
 - [Project overview](#project-overview)
+- [Verified benchmark results](#verified-benchmark-results)
+- [Dashboard](#dashboard)
 - [Implementation status](#implementation-status)
 - [Architecture](#architecture)
 - [Technology stack](#technology-stack)
@@ -25,10 +27,11 @@ The examples use a fictional e-commerce system with synthetic customers, product
 - [Continuous integration](#continuous-integration)
 - [Changelog](CHANGELOG.md)
 - [Benchmark methodology](#benchmark-methodology)
-- [Release preparation](#release-preparation)
+- [Release](#release)
 - [Development roadmap](#development-roadmap)
 - [Known limitations](#known-limitations)
 - [Contributing](#contributing)
+- [Technical documentation](#technical-documentation)
 - [License](#license)
 
 ## Project overview
@@ -36,6 +39,18 @@ The examples use a fictional e-commerce system with synthetic customers, product
 SQL Performance Lab is a local environment for exploring database performance with a synthetic e-commerce workload. It supports PostgreSQL, MySQL, and Oracle Database Free. Python scripts generate and load seeded data, run catalogued experiments, compare equivalent SQL formulations and index states, and capture estimated plans. The local REST API and dashboard submit baseline runs and display their saved results. The Oracle bulk-processing experiment runs synthetic DML inside transactions that it rolls back.
 
 The repository is developed in public, one phase at a time. The CLI and local API run catalogued experiments and produce timing reports with environment metadata. The React dashboard submits baseline jobs and displays saved measurements from the API's SQLite history.
+
+## Verified benchmark results
+
+The committed reports include a 10,000-order Oracle bulk-processing run and index comparisons across PostgreSQL, MySQL, and Oracle. The Oracle bulk candidate's median was 10.7885 ms versus 70.2285 ms for row-by-row processing; its mean was lower too, while both P95 values show substantial run-to-run variation. On the index workload, the index helped Oracle slightly and was slower in the captured PostgreSQL and MySQL runs. These are observations from one local environment, not general performance guarantees.
+
+The raw reports, analysis, and methodology are in [benchmark results](docs/performance-results.md). No results for 100,000 or 1,000,000 orders are published because those scales were not benchmarked against the databases in the current environment.
+
+## Dashboard
+
+![SQL Performance Lab dashboard showing a locally stored benchmark report and run history](docs/assets/dashboard-overview.png)
+
+The screenshot is from local dashboard testing; its displayed run is separate from the benchmark reports summarized above.
 
 ## Implementation status
 
@@ -147,7 +162,7 @@ flowchart LR
 - Apply versioned schemas with keys, constraints, and indexes.
 - Generate deterministic synthetic CSV datasets from an order count and seed. The manifest records row counts and SHA-256 hashes.
 - Load a generated dataset into each local database. The loader refuses to replace populated tables unless `--replace` is explicitly supplied.
-- Run one read-only `SELECT` or read-only CTE repeatedly, with warm-ups, per-run timings, row counts, and summary statistics.
+- Run one read-only `SELECT` or read-only CTE repeatedly, with warm-ups, per-run timings, row counts, sample standard deviation, percentile summaries, and a configurable 30-second statement timeout.
 - Run catalogued baseline workloads, compare a query with and without its composite index, and compare advanced SQL formulations. Result equivalence is checked before the advanced queries are timed.
 - Capture native estimated plans with and without the catalogued index using PostgreSQL `EXPLAIN (FORMAT JSON)`, MySQL `EXPLAIN FORMAT=JSON`, and Oracle `DBMS_XPLAN`.
 - Compare Oracle row-by-row audit inserts with bounded `BULK COLLECT` and `FORALL`. Each trial rolls back its synthetic audit rows.
@@ -179,6 +194,17 @@ flowchart LR
 │       ├── mysql/V001__enterprise_schema.sql
 │       ├── oracle/V001__enterprise_schema.sql
 │       └── postgres/V001__enterprise_schema.sql
+├── docs/
+│   ├── architecture.md
+│   ├── benchmark-methodology.md
+│   ├── database-implementation.md
+│   ├── execution-plans.md
+│   ├── performance-results.md
+│   ├── troubleshooting.md
+│   ├── development.md
+│   ├── case-studies/
+│   ├── assets/
+│   └── results/
 ├── experiments/
 │   ├── advanced_sql.json
 │   ├── baselines.json
@@ -475,7 +501,8 @@ GitHub Actions runs on pushes and pull requests targeting `main`. The Python job
 - Each benchmark opens one database connection, performs the requested warm-up runs, then records individual measured runs. Connection setup is reported separately.
 - The timed interval covers client-side query execution and fetching all result rows in batches. Transaction setup and rollback are excluded.
 - Each query runs in a read-only transaction. The CLI accepts one `SELECT` statement or read-only CTE and rejects other statement types.
-- Reports include database and driver versions, Python version, query hash, dataset metadata when supplied, individual timings, row counts, minimum, maximum, mean, median, P95, P99, and throughput.
+- The common benchmark engine uses a 30,000 ms statement timeout by default. Set `--timeout-ms 0` to disable it. PostgreSQL and MySQL apply server-side `SELECT` limits; Oracle uses python-oracledb's per-round-trip `call_timeout`, so a result fetched over multiple round trips may take longer than the configured value overall.
+- Reports include database and driver versions, Python version, query hash, dataset metadata when supplied, individual timings, row counts, minimum, maximum, mean, sample standard deviation, median, P95, P99, and throughput. Standard deviation is undefined for a single measured run and is reported as `null`.
 - The advanced SQL runner compares full result sets before timing either query and records hashes and row counts for the equivalence check.
 - The Oracle PL/SQL experiment includes the PL/SQL call and OUT bind retrieval in its timing, but excludes connection setup and rollback. Rows processed per second is reported separately from result-fetch throughput.
 - The partitioning experiment copies `orders` into temporary heap and quarterly range-partitioned tables. Copy and DDL time are reported separately and excluded from query measurements; the runner checks result equivalence before timing.
@@ -488,13 +515,13 @@ GitHub Actions runs on pushes and pull requests targeting `main`. The Python job
 
 For a comparable rerun, keep the database image versions, experiment ID, generated dataset size and seed, measured iteration count, and warm-up count the same. Generated dataset manifests record row counts and SHA-256 file hashes. Benchmark reports record query hashes and the available database, driver, Python, and host metadata. Timings can still vary with cache state, container resources, and concurrent activity.
 
-## Release preparation
+## Release
 
-The API metadata and dashboard package are set to `1.0.0`, and the release notes are dated in [`CHANGELOG.md`](CHANGELOG.md). Before publication, confirm CI is green for the release commit and create the `v1.0.0` tag and GitHub release. CI does not publish releases automatically.
+Version `1.0.0` is published as [`v1.0.0`](https://github.com/DionatanStocco/sql-performance-lab/releases/tag/v1.0.0). Later changes on `main` are post-release work; the published tag remains immutable.
 
 ## Development roadmap
 
-Phases 1–18 are implemented. The project is prepared for a maintainer-reviewed 1.0.0 release.
+Phases 1–18 are implemented and version `1.0.0` is published. Current limits and follow-up work are listed below; planned work is not presented as implemented.
 
 | Phase | Status | Deliverable |
 | --- | --- | --- |
@@ -503,7 +530,10 @@ Phases 1–18 are implemented. The project is prepared for a maintainer-reviewed
 | 15 | Implemented | Persist completed benchmark reports and expose searchable, paginated history through the API. |
 | 16 | Implemented | React and TypeScript dashboard for catalogued baseline jobs, actual report metrics, and filtered history. |
 | 17 | Implemented | API-to-SQLite history integration coverage and GitHub Actions validation for Python, all three databases, and the dashboard. |
-| 18 | Implemented | Reproducibility review, corrected project documentation, changelog, and manual 1.0.0 release preparation. |
+| 18 | Implemented | Reproducibility review, corrected project documentation, changelog, and published 1.0.0 release. |
+| 19 | Planned | Collect actual execution statistics for PostgreSQL, MySQL, and Oracle with safe estimated-plan fallbacks. |
+| 20 | Planned | Publish verified 100,000- and 1,000,000-order database runs when they can be measured in isolated environments with adequate resources. |
+| 21 | Planned | Apply bounded timeouts to custom Oracle bulk, concurrency, and plan-capture runners. |
 
 ## Known limitations
 
@@ -518,15 +548,31 @@ Phases 1–18 are implemented. The project is prepared for a maintainer-reviewed
 - The API and dashboard currently run baseline experiments only. Active job state remains in process memory, with no authentication or cancellation; bind the API to loopback for local development. Completed reports persist locally in SQLite.
 - The dashboard requires the API and local dataset/database setup. It does not provide a hosted service, authentication, arbitrary SQL execution, or visualization for advanced experiment reports.
 - Results depend on dataset size, hardware, database and driver versions, and configuration. Do not generalize a local run into a universal database ranking.
+- The current result archive contains completed 10,000-order runs. Larger deterministic dataset generation is supported by the CLI, but database measurements at 100,000 and 1,000,000 orders have not been published.
+- Oracle PL/SQL bulk, concurrency, and execution-plan custom runners do not yet share the common benchmark timeout behavior.
 
 ## Contributing
 
 Contributions and focused experiment proposals are welcome. Before opening a pull request:
 
 1. Keep changes scoped and explain the problem or hypothesis behind a new experiment.
-2. Use synthetic data only; do not commit `.env`, credentials, generated datasets, or local benchmark reports.
+2. Use synthetic data only; do not commit `.env`, credentials, generated datasets, or routine output under the ignored `results/` directory. Curated evidence under `docs/results/` is intentionally versioned.
 3. Run the relevant tests. The full suite requires Docker databases and a configured `.env` file.
 4. For performance changes, include the dataset size and seed, database versions, measurement settings, result-equivalence check, and known limitations. Do not present a smoke test as a performance result.
+
+## Technical documentation
+
+- [Architecture and component boundaries](docs/architecture.md)
+- [Benchmark methodology and measurement caveats](docs/benchmark-methodology.md)
+- [Verified reports and result interpretation](docs/performance-results.md)
+- [Execution plan analysis](docs/execution-plans.md)
+- [Database-specific behavior](docs/database-implementation.md)
+- [Troubleshooting local setup](docs/troubleshooting.md)
+- [Development setup and validation](docs/development.md)
+- [Audit findings and follow-up priorities](docs/engineering-audit.md)
+- [Oracle PL/SQL bulk-processing case study](docs/case-studies/oracle-bulk.md)
+- [Index selection case study](docs/case-studies/index-selection.md)
+- [Execution-plan case study](docs/case-studies/execution-plans.md)
 
 ## License
 
